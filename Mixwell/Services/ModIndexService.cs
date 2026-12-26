@@ -1,0 +1,838 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Dalamud.Plugin.Services;
+using ModAtlas.Core.Interfaces;
+using ModAtlas.Core.Models;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace ModAtlas.Services;
+
+/// <summary>
+/// 超大库（1800+ Mod / 数百 GB）极速索引服务：
+/// 仅读取每个 Mod 文件夹顶层的 JSON（meta.json / default_mod.json / group_*.json），
+/// 绝不递归扫描大体积二进制资源，并支持增量磁盘缓存与后台线程更新。
+/// </summary>
+public sealed class ModIndexService : IDisposable
+{
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp"
+    };
+
+    // 旧缓存缺少 HairIds 时，用 Slots 里写入的 "发型 #123" 回填
+    private static readonly Regex HairSlotRegex = new(@"^发型 #(\d+)$", RegexOptions.Compiled);
+
+    // 常规装备模型路径（如 obj/body/e0001/...），用于排除非底层体型模型。
+    private static readonly Regex EquipmentModelPathRegex = new(@"e\d{4}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // 体型底座关键词：Keyword = 匹配词；Family = 统一家族；SubType = 规范显示的细分名。
+    private static readonly (string Keyword, string Family, string SubType)[] BodyKeywordRules =
+    {
+        ("bibo", "Bibo", "Bibo+"),
+        ("yab", "Bibo", "YAB"),
+        ("lavabod", "Bibo", "Lavabod"),
+        ("eve", "Bibo", "Eve"),
+        ("rue", "Bibo", "Rue"),
+        ("titanfirm", "TRE", "TitanFirm"),
+        ("tre", "TRE", "TRE"),
+        ("gen3", "Gen3", "Gen3"),
+        ("genesis", "Gen3", "Genesis"),
+        ("tbse", "TBSE", "TBSE"),
+        ("hr3", "TBSE", "HR3"),
+    };
+
+    // 过短、容易被普通英文单词包含的关键词（every / true / tree 等）必须按整词匹配。
+    private static readonly HashSet<string> BoundarySensitiveBodyKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "eve", "rue", "tre"
+    };
+
+    private readonly Configuration _config;
+    private readonly IModSourceAdapter _modSource;
+    private readonly IReadOnlyList<IModClassifier> _classifiers;
+    private readonly LuminaCatalogService? _luminaCatalog;
+    private readonly IPluginLog _log;
+    private readonly string _cacheFilePath;
+
+    private readonly object _lock = new();
+    private List<ModEntry> _entries = new();
+    private Dictionary<string, ModEntry> _entryByDir = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _scanCts;
+
+    public bool IsScanning { get; private set; }
+    public int ScannedCount { get; private set; }
+    public int TotalToScan { get; private set; }
+    public string LastStatusMessage { get; private set; } = "等待初始化索引";
+    /// <summary>Lumina 动态职业目录（无头/未连接时可为 null）。</summary>
+    public JobCatalog? Jobs => _luminaCatalog?.Jobs;
+    /// <summary>Lumina 目录服务（供外部只读反查路径使用）。</summary>
+    public LuminaCatalogService? LuminaCatalog => _luminaCatalog;
+    /// <summary>Lumina 染剂表（只读转发，供「精调」双通道染色网格使用）。</summary>
+    public IReadOnlyList<(byte Id, string Name, uint ColorRgba, byte Shade)> Stains => _luminaCatalog?.Stains ?? Array.Empty<(byte, string, uint, byte)>();
+    /// <summary>Lumina 7.0 眼镜表（只读转发，供「精调」眼镜列表使用）。</summary>
+    public IReadOnlyList<(ushort Id, string Name)> Glasses => _luminaCatalog?.Glasses ?? Array.Empty<(ushort, string)>();
+
+    public Guid CurrentCollectionId { get; private set; } = Guid.Empty;
+    public string CurrentCollectionName { get; private set; } = "未连接";
+
+    public event Action? OnIndexUpdated;
+
+    public ModIndexService(
+        Configuration config,
+        IModSourceAdapter modSource,
+        IEnumerable<IModClassifier> classifiers,
+        IPluginLog log,
+        string dataDirectory,
+        LuminaCatalogService? luminaCatalog = null)
+    {
+        _config = config;
+        _modSource = modSource;
+        _classifiers = classifiers.ToList();
+        _luminaCatalog = luminaCatalog ?? _classifiers.OfType<LuminaPathClassifier>().FirstOrDefault()?.Catalog;
+        _log = log;
+        Directory.CreateDirectory(dataDirectory);
+        _cacheFilePath = Path.Combine(dataDirectory, "mod_index_cache_v4.json");
+
+        LoadCacheFromDisk();
+    }
+
+    /// <summary>
+    /// Glamourer 能否直接替换穿戴：必须真实反查到原版装备 ID（VanillaItems）或原版发型 ID（HairIds），
+    /// Glamourer 才能 100% 直接替换试穿；只有标签、没有原版 ID 的杂项一律不算。
+    /// </summary>
+    public static bool IsGlamourerWearable(ModEntry entry)
+    {
+        if (entry == null) return false;
+        return (entry.VanillaItems is { Count: > 0 }) || (entry.HairIds is { Count: > 0 });
+    }
+
+    private readonly record struct BodyKeywordHit(int Index, string Family, string SubType);
+
+    /// <summary>
+    /// 按文本中最早出现的体型关键词识别底座家族与细分名；不含任何体型关键词时返回 false。
+    /// 衣橱据此匹配多体型服装的选项组。
+    /// </summary>
+    public static bool TryDetectBodyInfo(string? text, out string family, out string bodySubType)
+    {
+        family = "Unknown";
+        bodySubType = string.Empty;
+        var hits = FindBodyKeywordHits(text);
+        if (hits.Count == 0) return false;
+        family = hits[0].Family;
+        bodySubType = hits[0].SubType;
+        return true;
+    }
+
+    /// <summary>
+    /// 识别条目的体型底座家族、细分体型名，以及是否为纯底层基础体型模型 Mod。
+    /// 选项组里同时出现 ≥2 个不同家族（如 Bibo + Gen3）时归为 Universal。
+    /// </summary>
+    public static void ClassifyBodyInfo(ModEntry entry)
+    {
+        if (entry == null) return;
+
+        var optionFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var optionHits = new List<BodyKeywordHit>();
+        if (entry.OptionGroups != null)
+        {
+            foreach (var group in entry.OptionGroups)
+            {
+                if (group?.Options == null) continue;
+                foreach (var option in group.Options)
+                {
+                    var hits = FindBodyKeywordHits(option);
+                    if (hits.Count == 0) continue;
+                    optionHits.AddRange(hits);
+                    foreach (var hit in hits) optionFamilies.Add(hit.Family);
+                }
+            }
+        }
+
+        var family = "Unknown";
+        var bodySubType = string.Empty;
+
+        if (optionFamilies.Count >= 2)
+        {
+            family = "Universal";
+        }
+        else if (optionFamilies.Count == 1 && optionHits.Count > 0)
+        {
+            family = optionFamilies.First();
+            bodySubType = optionHits.First(h => string.Equals(h.Family, family, StringComparison.OrdinalIgnoreCase)).SubType;
+        }
+        else if (TryDetectBodyInfo(entry.DisplayName, out var nameFamily, out var nameSubType))
+        {
+            family = nameFamily;
+            bodySubType = nameSubType;
+        }
+        else if (TryDetectBodyInfo(entry.Description, out var descFamily, out var descSubType))
+        {
+            family = descFamily;
+            bodySubType = descSubType;
+        }
+        else if (entry.ReplacedGamePaths != null)
+        {
+            foreach (var rawPath in entry.ReplacedGamePaths)
+            {
+                if (TryDetectBodyInfo(rawPath, out var pathFamily, out var pathSubType))
+                {
+                    family = pathFamily;
+                    bodySubType = pathSubType;
+                    break;
+                }
+            }
+        }
+
+        entry.BodyFamily = family;
+        entry.BodySubType = bodySubType;
+        entry.IsBaseBodyMod = DetectIsBaseBodyMod(entry, family);
+    }
+
+    private static List<BodyKeywordHit> FindBodyKeywordHits(string? text)
+    {
+        var hits = new List<BodyKeywordHit>();
+        if (string.IsNullOrEmpty(text)) return hits;
+
+        foreach (var (keyword, family, canonicalSubType) in BodyKeywordRules)
+        {
+            var checkBoundary = BoundarySensitiveBodyKeywords.Contains(keyword);
+            var from = 0;
+            while (from < text.Length)
+            {
+                var idx = text.IndexOf(keyword, from, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) break;
+                from = idx + keyword.Length;
+
+                if (checkBoundary)
+                {
+                    if (idx > 0 && IsAsciiAlphaNumeric(text[idx - 1])) continue;
+                    var end = idx + keyword.Length;
+                    if (end < text.Length && IsAsciiAlphaNumeric(text[end])) continue;
+                }
+
+                hits.Add(new BodyKeywordHit(idx, family, BuildBodySubType(text, idx, keyword, canonicalSubType)));
+            }
+        }
+
+        hits.Sort((a, b) => a.Index.CompareTo(b.Index));
+        return hits;
+    }
+
+    private static bool IsAsciiAlphaNumeric(char c)
+        => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+
+    /// <summary>从命中位置向后取出词元，保留 "+" / "-X" 等细分后缀（如 Bibo+、TBSE-X）。</summary>
+    private static string BuildBodySubType(string text, int keywordIndex, string keyword, string canonicalSubType)
+    {
+        var keywordEnd = keywordIndex + keyword.Length;
+        var end = keywordEnd;
+        while (end < text.Length)
+        {
+            var c = text[end];
+            if (IsAsciiAlphaNumeric(c) || c == '+')
+            {
+                end++;
+                continue;
+            }
+            if (c == '-' && end + 1 < text.Length && IsAsciiAlphaNumeric(text[end + 1]))
+            {
+                end++;
+                continue;
+            }
+            break;
+        }
+
+        var suffix = end > keywordEnd ? text[keywordEnd..end] : string.Empty;
+        if (canonicalSubType.EndsWith("+", StringComparison.Ordinal) && suffix.StartsWith("+", StringComparison.Ordinal))
+            suffix = suffix[1..];
+        return canonicalSubType + suffix;
+    }
+
+    private static bool DetectIsBaseBodyMod(ModEntry entry, string family)
+    {
+        if (entry.VanillaItems is { Count: > 0 }) return false;
+        if (!HasOnlyBaseBodyModelPaths(entry.ReplacedGamePaths)) return false;
+        if (!string.Equals(family, "Unknown", StringComparison.OrdinalIgnoreCase)) return true;
+        return HasBaseBodyKeyword(entry);
+    }
+
+    /// <summary>
+    /// 替换路径必须全部位于 chara/human/.../obj/body/ 基础身体区域，至少包含一个 .mdl，
+    /// 且不含 e#### 常规装备路径；纯皮肤贴图/指甲/妆容/骨骼不含 .mdl，返回 false。
+    /// </summary>
+    private static bool HasOnlyBaseBodyModelPaths(List<string>? paths)
+    {
+        if (paths == null || paths.Count == 0) return false;
+        var hasModel = false;
+        foreach (var raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            var path = raw.Replace('\\', '/');
+            if (!path.Contains("chara/human/", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!path.Contains("/obj/body/", StringComparison.OrdinalIgnoreCase)) return false;
+            if (EquipmentModelPathRegex.IsMatch(path)) return false;
+            if (path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)) hasModel = true;
+        }
+        return hasModel;
+    }
+
+    private static bool HasBaseBodyKeyword(ModEntry entry)
+    {
+        if (ContainsBaseBodyPhrase(entry.DisplayName) || ContainsBaseBodyPhrase(entry.Description)) return true;
+        if (entry.OptionGroups != null)
+        {
+            foreach (var group in entry.OptionGroups)
+            {
+                if (group?.Options == null) continue;
+                foreach (var option in group.Options)
+                    if (ContainsBaseBodyPhrase(option)) return true;
+            }
+        }
+        if (entry.ReplacedGamePaths != null)
+        {
+            foreach (var path in entry.ReplacedGamePaths)
+                if (ContainsBaseBodyPhrase(path)) return true;
+        }
+        return false;
+    }
+
+    private static bool ContainsBaseBodyPhrase(string? text)
+        => !string.IsNullOrEmpty(text)
+           && (text.Contains("base body", StringComparison.OrdinalIgnoreCase) || text.Contains("底模", StringComparison.Ordinal));
+
+    /// <summary>只读查询：指定目录的 Mod 是否为纯底层基础体型模型（不受「仅收录可试穿」显示筛选影响）。</summary>
+    public bool IsBaseBodyModDir(string dirName)
+    {
+        if (string.IsNullOrWhiteSpace(dirName)) return false;
+        lock (_lock)
+        {
+            return _entryByDir.TryGetValue(dirName, out var entry) && entry != null && entry.IsBaseBodyMod;
+        }
+    }
+
+    /// <summary>全库条目数（不受「仅收录可试穿」开关影响）。</summary>
+    public int TotalModCount
+    {
+        get { lock (_lock) return _entries.Count; }
+    }
+
+    /// <summary>全库中可被 Glamourer 直接试穿的条目数（不受开关影响）。</summary>
+    public int WearableModCount
+    {
+        get { lock (_lock) return _entries.Count(IsGlamourerWearable); }
+    }
+
+    public IReadOnlyList<ModEntry> GetSnapshot()
+    {
+        lock (_lock)
+        {
+            // 只做读取时筛选，不改原始缓存文件；关闭开关立刻恢复全库。
+            if (_config.OnlyGlamourerWearableMods)
+                return _entries.Where(IsGlamourerWearable).ToList();
+            return _entries.ToList();
+        }
+    }
+
+    /// <summary>返回完整索引快照，不受「仅收录可试穿」显示筛选影响；供衣橱按目录解析已绑定部件。</summary>
+    public IReadOnlyList<ModEntry> GetAllEntriesSnapshot()
+    {
+        lock (_lock) return _entries.ToList();
+    }
+
+    public ModEntry? FindByDir(string dirName)
+    {
+        lock (_lock)
+        {
+            if (!_entryByDir.TryGetValue(dirName, out var entry)) return null;
+            if (_config.OnlyGlamourerWearableMods && !IsGlamourerWearable(entry)) return null;
+            return entry;
+        }
+    }
+
+    public string ResolveModRootPath()
+    {
+        var fromIpc = _modSource.GetModDirectory();
+        if (!string.IsNullOrWhiteSpace(fromIpc) && Directory.Exists(fromIpc))
+            return fromIpc;
+        return _config.ModRootPath;
+    }
+
+    public void StartBackgroundScan(bool forceFullRescan = false)
+    {
+        _scanCts?.Cancel();
+        _scanCts = new CancellationTokenSource();
+        var ct = _scanCts.Token;
+
+        Task.Run(() => ScanInternal(forceFullRescan, ct), ct);
+    }
+
+    private void ScanInternal(bool forceFullRescan, CancellationToken ct)
+    {
+        var root = ResolveModRootPath();
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+        {
+            LastStatusMessage = $"未找到 Mod 目录：{root}";
+            _log.Warning($"[Mixwell] {LastStatusMessage}");
+            return;
+        }
+
+        IsScanning = true;
+        ScannedCount = 0;
+        LastStatusMessage = $"正在增量扫描 {root} ...";
+
+        try
+        {
+            var topDirs = Directory.GetDirectories(root);
+            TotalToScan = topDirs.Length;
+
+            Dictionary<string, ModEntry> previous;
+            lock (_lock)
+            {
+                previous = new Dictionary<string, ModEntry>(_entryByDir, StringComparer.OrdinalIgnoreCase);
+            }
+
+            var bag = new ConcurrentBag<ModEntry>();
+            int processed = 0;
+
+            Parallel.ForEach(topDirs, new ParallelOptions
+            {
+                CancellationToken = ct,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 6)
+            }, dirPath =>
+            {
+                var dirName = Path.GetFileName(dirPath);
+                if (string.IsNullOrEmpty(dirName) || dirName.StartsWith('.'))
+                    return;
+
+                var lastWrite = Directory.GetLastWriteTimeUtc(dirPath);
+                if (!forceFullRescan && previous.TryGetValue(dirName, out var cached) && cached.LastWriteTimeUtc == lastWrite)
+                {
+                    cached.FullPath = dirPath;
+                    bag.Add(cached);
+                }
+                else
+                {
+                    var parsed = ParseSingleModTopLevelOnly(dirPath, dirName, lastWrite);
+                    if (parsed != null)
+                    {
+                        foreach (var classifier in _classifiers)
+                            classifier.Classify(parsed);
+                        EnrichDerivedCatalogFields(parsed);
+                        ClassifyBodyInfo(parsed);
+                        bag.Add(parsed);
+                    }
+                }
+
+                var count = Interlocked.Increment(ref processed);
+                if ((count & 31) == 0 || count == TotalToScan)
+                    ScannedCount = count;
+            });
+
+            var sorted = bag.OrderBy(e => e.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+            var map = new Dictionary<string, ModEntry>(sorted.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in sorted)
+                map[item.DirectoryName] = item;
+
+            lock (_lock)
+            {
+                _entries = sorted;
+                _entryByDir = map;
+            }
+
+            SaveCacheToDisk(sorted);
+            RefreshLivePenumbraStatesAndConflicts();
+
+            var totalCount = sorted.Count;
+            var wearableCount = sorted.Count(IsGlamourerWearable);
+            var onlyWearable = _config.OnlyGlamourerWearableMods;
+            var includedCount = onlyWearable ? wearableCount : totalCount;
+            LastStatusMessage = $"索引完成：全库 {totalCount} 个，当前收录 {includedCount} 个（{(onlyWearable ? "仅可试穿" : "全库模式")}，来源：{root}）";
+            _log.Information($"[Mixwell] 索引完成：全库 {totalCount} 个，当前收录可试穿 Mod {includedCount} 个");
+            OnIndexUpdated?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            LastStatusMessage = "扫描已取消";
+        }
+        catch (Exception ex)
+        {
+            LastStatusMessage = $"扫描异常：{ex.Message}";
+            _log.Error(ex, "[Mixwell] 扫描 Mod 目录失败");
+        }
+        finally
+        {
+            IsScanning = false;
+        }
+    }
+
+    /// <summary>
+    /// 仅读取单个 Mod 顶层 JSON 与顶层图片，绝不递归进入大体积二进制子目录。
+    /// </summary>
+    private static ModEntry? ParseSingleModTopLevelOnly(string dirPath, string dirName, DateTime lastWriteUtc)
+    {
+        var metaPath = Path.Combine(dirPath, "meta.json");
+        if (!File.Exists(metaPath))
+            return null;
+
+        var entry = new ModEntry
+        {
+            DirectoryName = dirName,
+            FullPath = dirPath,
+            DisplayName = dirName,
+            LastWriteTimeUtc = lastWriteUtc
+        };
+
+        var replacedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var metaJson = JObject.Parse(File.ReadAllText(metaPath));
+            entry.DisplayName = metaJson.Value<string>("Name") ?? dirName;
+            entry.Author = metaJson.Value<string>("Author") ?? string.Empty;
+            entry.Version = metaJson.Value<string>("Version") ?? string.Empty;
+            entry.Description = metaJson.Value<string>("Description") ?? string.Empty;
+
+            // Penumbra 1.7+ (FileVersion >= 4): DefaultData 与 Groups 合并在 meta.json 内
+            if (metaJson["DefaultData"] is JObject defaultData)
+            {
+                ExtractFilesAndSwaps(defaultData, replacedPaths);
+            }
+
+            if (metaJson["Groups"] is JArray groupsArr)
+            {
+                foreach (var grpObj in groupsArr.OfType<JObject>())
+                {
+                    ExtractGroupObject(grpObj, replacedPaths, entry.OptionGroups);
+                }
+            }
+        }
+        catch
+        {
+            // meta.json 损坏时回退目录名
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.TopDirectoryOnly))
+            {
+                var fileName = Path.GetFileName(file);
+                var ext = Path.GetExtension(file);
+
+                if (ImageExtensions.Contains(ext))
+                {
+                    entry.DiscoveredEmbeddedImages.Add(file);
+                    continue;
+                }
+
+                if (!ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                // 兼容旧版 Penumbra (FileVersion <= 3) 独立 JSON
+                if (fileName.Equals("default_mod.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    ExtractFilesFromModJson(file, replacedPaths);
+                }
+                else if (fileName.StartsWith("group_", StringComparison.OrdinalIgnoreCase))
+                {
+                    ExtractGroupFromJson(file, replacedPaths, entry.OptionGroups);
+                }
+            }
+        }
+        catch
+        {
+            // 忽略单个目录权限错误
+        }
+
+        // 优先保留 .mdl / .mtrl 路径用于装备部位与 Lumina 反查，防止海量 .tex 占满上限
+        entry.ReplacedGamePaths = replacedPaths
+            .OrderByDescending(p => p.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) ? 2 : p.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .Take(160)
+            .ToList();
+        return entry;
+    }
+
+    private static void ExtractFilesAndSwaps(JObject container, HashSet<string> target)
+    {
+        if (container["Files"] is JObject filesObj)
+        {
+            foreach (var prop in filesObj.Properties())
+                target.Add(prop.Name);
+        }
+        if (container["FileSwaps"] is JObject swapsObj)
+        {
+            foreach (var prop in swapsObj.Properties())
+                target.Add(prop.Name);
+        }
+    }
+
+    private static void ExtractGroupObject(JObject obj, HashSet<string> target, List<ModOptionGroup> groups)
+    {
+        var groupName = obj.Value<string>("Name");
+        var groupType = obj.Value<string>("Type") ?? "Single";
+
+        var group = new ModOptionGroup
+        {
+            GroupName = string.IsNullOrWhiteSpace(groupName) ? "选项组" : groupName,
+            Type = groupType
+        };
+
+        if (obj["Options"] is JArray optionsArr)
+        {
+            foreach (var optToken in optionsArr.OfType<JObject>())
+            {
+                var optName = optToken.Value<string>("Name");
+                if (!string.IsNullOrWhiteSpace(optName))
+                    group.Options.Add(optName);
+
+                ExtractFilesAndSwaps(optToken, target);
+            }
+        }
+
+        if (group.Options.Count > 0)
+            groups.Add(group);
+    }
+
+    private static void ExtractFilesFromModJson(string jsonPath, HashSet<string> target)
+    {
+        try
+        {
+            ExtractFilesAndSwaps(JObject.Parse(File.ReadAllText(jsonPath)), target);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void ExtractGroupFromJson(string jsonPath, HashSet<string> target, List<ModOptionGroup> groups)
+    {
+        try
+        {
+            ExtractGroupObject(JObject.Parse(File.ReadAllText(jsonPath)), target, groups);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 从 Penumbra IPC 同步实时启停状态、优先级，并计算同游戏路径冲突。
+    /// </summary>
+    public void RefreshLivePenumbraStatesAndConflicts()
+    {
+        var currentCol = _modSource.GetCurrentCollection();
+        if (currentCol == null)
+        {
+            CurrentCollectionId = Guid.Empty;
+            CurrentCollectionName = "Penumbra 未连接";
+            return;
+        }
+
+        CurrentCollectionId = currentCol.Value.Id;
+        CurrentCollectionName = currentCol.Value.Name;
+
+        List<ModEntry> snapshot;
+        lock (_lock)
+        {
+            snapshot = _entries.ToList();
+        }
+
+        var pathToEnabledMods = new Dictionary<string, List<ModEntry>>(StringComparer.OrdinalIgnoreCase);
+        var onlyWearable = _config.OnlyGlamourerWearableMods;
+
+        foreach (var mod in snapshot)
+        {
+            mod.ConflictingModDirs.Clear();
+            mod.IsShadowedByConflict = false;
+
+            if (_modSource.TryGetModSettings(CurrentCollectionId, mod.DirectoryName, out var enabled, out var priority, out _))
+            {
+                mod.IsEnabled = enabled;
+                mod.Priority = priority;
+            }
+            else
+            {
+                mod.IsEnabled = false;
+                mod.Priority = 0;
+            }
+
+            if (!mod.IsEnabled) continue;
+
+            // 开启精简收录时，冲突只在这批可试穿 Mod 之间计算，避免特效/音效等杂项的路径噪音。
+            if (onlyWearable && !IsGlamourerWearable(mod)) continue;
+
+            foreach (var gamePath in mod.ReplacedGamePaths)
+            {
+                if (!pathToEnabledMods.TryGetValue(gamePath, out var list))
+                {
+                    list = new List<ModEntry>();
+                    pathToEnabledMods[gamePath] = list;
+                }
+                list.Add(mod);
+            }
+        }
+
+        // 计算同路径冲突与被覆盖状态
+        foreach (var (_, group) in pathToEnabledMods)
+        {
+            if (group.Count < 2) continue;
+            var maxPriority = group.Max(m => m.Priority);
+
+            foreach (var mod in group)
+            {
+                foreach (var other in group)
+                {
+                    if (other.DirectoryName.Equals(mod.DirectoryName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!mod.ConflictingModDirs.Contains(other.DirectoryName, StringComparer.OrdinalIgnoreCase))
+                        mod.ConflictingModDirs.Add(other.DirectoryName);
+                }
+
+                if (mod.Priority < maxPriority)
+                    mod.IsShadowedByConflict = true;
+            }
+        }
+    }
+
+    private void LoadCacheFromDisk()
+    {
+        try
+        {
+            if (!File.Exists(_cacheFilePath)) return;
+            var json = File.ReadAllText(_cacheFilePath);
+            var list = JsonConvert.DeserializeObject<List<ModEntry>>(json);
+            if (list == null) return;
+
+            var backfilled = BackfillHairIds(list);
+            if (backfilled > 0)
+                _log.Information($"[Mixwell] 索引缓存回填 HairIds：{backfilled} 个发型 Mod（由 Slots 解析）。");
+
+            // 零重扫回填：旧缓存没有逐种族发型或武器适用职业时，只读内存里的路径/原版物品反查结果。
+            var (raceHairCount, weaponJobCount) = BackfillDerivedCatalogFields(list);
+            if (raceHairCount > 0 || weaponJobCount > 0)
+                _log.Information($"[Mixwell] 索引缓存内存回填：逐种族发型 {raceHairCount} 个，武器适用职业 {weaponJobCount} 个（未重扫硬盘）。");
+
+            // 旧缓存文件无需删除：加载后按当前规则重新识别体型底座信息。
+            foreach (var entry in list)
+                if (entry != null) ClassifyBodyInfo(entry);
+
+            lock (_lock)
+            {
+                _entries = list;
+                _entryByDir = list.ToDictionary(e => e.DirectoryName, StringComparer.OrdinalIgnoreCase);
+            }
+            var wearableCount = list.Count(IsGlamourerWearable);
+            var onlyWearable = _config.OnlyGlamourerWearableMods;
+            var includedCount = onlyWearable ? wearableCount : list.Count;
+            LastStatusMessage = $"已从缓存加载：全库 {list.Count} 个，当前收录 {includedCount} 个（{(onlyWearable ? "仅可试穿" : "全库模式")}）";
+            _log.Information($"[Mixwell] 索引缓存已加载：全库 {list.Count} 个，其中可试穿 Mod {wearableCount} 个，当前收录 {includedCount} 个（仅收录可试穿：{(onlyWearable ? "开" : "关")}）");
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "[Mixwell] 读取索引缓存失败，将重新全量扫描。");
+        }
+    }
+
+    /// <summary>
+    /// 兼容旧缓存：HairIds 为空但 Slots 含 "发型 #123" 的条目，按 Slots 顺序回填发型编号（去重）。
+    /// </summary>
+    private static int BackfillHairIds(List<ModEntry> list)
+    {
+        int backfilled = 0;
+        foreach (var entry in list)
+        {
+            entry.HairIds ??= new List<int>();
+            if (entry.HairIds.Count > 0 || entry.Slots == null) continue;
+
+            foreach (var slot in entry.Slots)
+            {
+                var match = HairSlotRegex.Match(slot ?? string.Empty);
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var hairId) && !entry.HairIds.Contains(hairId))
+                    entry.HairIds.Add(hairId);
+            }
+            if (entry.HairIds.Count > 0) backfilled++;
+        }
+        return backfilled;
+    }
+
+    /// <summary>
+    /// 扫描后/加载缓存时幂等补齐派生字段：HairIdsByRace 来自 ReplacedGamePaths，WeaponJobIds 来自 VanillaItems
+    /// 对应的 Lumina ClassJobCategory 反查缓存。整个过程只在内存中完成，不触发任何硬盘重扫。
+    /// </summary>
+    private void EnrichDerivedCatalogFields(ModEntry entry)
+    {
+        entry.HairIds ??= new List<int>();
+        entry.WeaponJobIds ??= new List<uint>();
+        entry.VanillaItems ??= new List<VanillaItemRef>();
+        entry.ReplacedGamePaths ??= new List<string>();
+
+        // 重新建一份忽略大小写的字典，避免旧 JSON 反序列化后 Key 大小写敏感或混入重复键。
+        var byRace = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        if (entry.HairIdsByRace != null)
+        {
+            foreach (var (rawCode, ids) in entry.HairIdsByRace)
+            {
+                var code = RaceCatalog.NormalizeRaceCode(rawCode);
+                if (code.Length == 0 || ids == null) continue;
+                if (!byRace.TryGetValue(code, out var target)) { target = new List<int>(); byRace[code] = target; }
+                foreach (var id in ids)
+                    if (id > 0 && !target.Contains(id)) target.Add(id);
+            }
+        }
+
+        foreach (var rawPath in entry.ReplacedGamePaths)
+        {
+            if (!RaceCatalog.TryExtractHairInfo(rawPath, out var raceCode, out var hairId)) continue;
+            if (!byRace.TryGetValue(raceCode, out var ids)) { ids = new List<int>(); byRace[raceCode] = ids; }
+            if (!ids.Contains(hairId)) ids.Add(hairId);
+            if (!entry.HairIds.Contains(hairId)) entry.HairIds.Add(hairId);
+        }
+        entry.HairIdsByRace = byRace;
+
+        if (entry.WeaponJobIds.Count == 0 && _luminaCatalog != null && entry.VanillaItems.Count > 0)
+        {
+            foreach (var jobId in _luminaCatalog.Jobs.ResolveJobsFromVanillaItems(entry.VanillaItems))
+                if (!entry.WeaponJobIds.Contains(jobId)) entry.WeaponJobIds.Add(jobId);
+        }
+    }
+
+    private (int RaceHairCount, int WeaponJobCount) BackfillDerivedCatalogFields(List<ModEntry> list)
+    {
+        int raceHairCount = 0, weaponJobCount = 0;
+        foreach (var entry in list)
+        {
+            if (entry == null) continue;
+            var hadRaceHair = entry.HairIdsByRace is { Count: > 0 };
+            var hadWeaponJobs = entry.WeaponJobIds is { Count: > 0 };
+            EnrichDerivedCatalogFields(entry);
+            if (!hadRaceHair && entry.HairIdsByRace.Count > 0) raceHairCount++;
+            if (!hadWeaponJobs && entry.WeaponJobIds.Count > 0) weaponJobCount++;
+        }
+        return (raceHairCount, weaponJobCount);
+    }
+
+    private void SaveCacheToDisk(List<ModEntry> list)
+    {
+        try
+        {
+            var json = JsonConvert.SerializeObject(list, Formatting.None);
+            File.WriteAllText(_cacheFilePath, json);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "[Mixwell] 写入索引缓存失败。");
+        }
+    }
+
+    public void Dispose()
+    {
+        _scanCts?.Cancel();
+        _scanCts?.Dispose();
+    }
+}

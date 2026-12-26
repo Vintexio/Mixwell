@@ -1,0 +1,778 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using Dalamud.Plugin.Services;
+using ModAtlas.Core.Interfaces;
+using ModAtlas.Core.Models;
+
+namespace ModAtlas.Services;
+
+/// <summary>
+/// 整套搭配衣橱：保存/穿搭由本服务统一调度 Penumbra 与 Glamourer，散件试穿开始或结束时交还会话。
+/// Glamourer 在 Penumbra 重绘后 450ms 补穿，避开 AutoDesigns 的回写窗口。
+/// </summary>
+public sealed class PresetService : IDisposable
+{
+    private const int GlamourerReapplyDelayMs = 450;
+    private readonly Configuration _config;
+    private readonly IModSourceAdapter _modSource;
+    private readonly IAppearanceAdapter _appearance;
+    private readonly ModIndexService _indexService;
+    private readonly PreviewCacheService _previewCache;
+    private readonly AutoCaptureService _autoCapture;
+    private readonly IPluginLog _log;
+    private readonly Action _saveConfig;
+
+    private sealed class ModStateBackup
+    {
+        public bool Enabled { get; init; }
+        public int Priority { get; init; }
+        public Dictionary<string, List<string>> Settings { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly Dictionary<string, ModStateBackup> _originalMods = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _outfitCategories = new(StringComparer.OrdinalIgnoreCase)
+        { "服装", "套装", "发型", "饰品", "武器", "体型/皮肤", "捏脸/妆容" };
+
+    private string? _originalGlamourerBase64;
+    private string? _activePresetId;
+    private string? _pendingApplyBase64;
+    private DateTime _pendingApplyAtUtc;
+    private bool _pendingIncludeWeapon;
+    private int _pendingApplyObjectIndex;
+    private string? _pendingRestoreBase64;
+    private DateTime _pendingRestoreAtUtc;
+    private string? _capturePresetId;
+    private DateTime _captureAfterUtc;
+
+    // 切职业自动换装：首次登录只记基线，变更后 600ms 防抖再应用。
+    private const int JobSwitchDebounceMs = 600;
+    private readonly IObjectTable? _objectTable;
+    private uint _lastObservedJobId;
+    private uint _pendingJobSwitchId;
+    private DateTime? _pendingJobSwitchAtUtc;
+
+    /// <summary>自动换装完成后由组合根叠加当前职业绑定的武器（不参与手动整套还原）。</summary>
+    public Action<uint>? AfterAutoPresetApplied { get; set; }
+
+    public string? ActivePresetId => _activePresetId;
+    public bool HasActiveOutfit => _activePresetId != null;
+    public bool HasOriginalBackup => !string.IsNullOrWhiteSpace(_originalGlamourerBase64);
+    private int _temporaryOutfitDepth;
+
+    /// <summary>
+    /// 正在同步切换 Penumbra/Glamourer，或已切完 Penumbra、正在等待 450ms 补穿 Glamourer。
+    /// 同步阶段必须也算「占用中」，自动提权才会在整套换装/还原/交还会话时让路。
+    /// </summary>
+    public bool IsApplying => _temporaryOutfitDepth > 0 || _pendingApplyBase64 != null;
+    public bool HideUiForCapture => _capturePresetId != null;
+    public string? CapturingPresetId => _capturePresetId;
+    public string NoticeMessage { get; private set; } = string.Empty;
+    public bool NoticeIsWarning { get; private set; }
+    public int NoticeVersion { get; private set; }
+
+    private readonly SimpleHeelsAdapter? _simpleHeels;
+
+    public PresetService(
+        Configuration config,
+        IModSourceAdapter modSource,
+        IAppearanceAdapter appearance,
+        ModIndexService indexService,
+        PreviewCacheService previewCache,
+        AutoCaptureService autoCapture,
+        IPluginLog log,
+        Action saveConfig,
+        IObjectTable? objectTable = null,
+        SimpleHeelsAdapter? simpleHeels = null)
+    {
+        _config = config;
+        _modSource = modSource;
+        _appearance = appearance;
+        _indexService = indexService;
+        _previewCache = previewCache;
+        _autoCapture = autoCapture;
+        _log = log;
+        _saveConfig = saveConfig;
+        _objectTable = objectTable;
+        _simpleHeels = simpleHeels;
+    }
+
+    public bool IsWearingPreset(string id) => _activePresetId != null && string.Equals(_activePresetId, id, StringComparison.OrdinalIgnoreCase);
+
+    private void Notify(string message, bool warning)
+    {
+        NoticeMessage = message;
+        NoticeIsWarning = warning;
+        NoticeVersion++;
+        _log.Information($"[Mixwell] [衣橱] {message}");
+    }
+
+    private static string PreviewKey(string id) => $"preset_{id}";
+
+    /// <summary>捕获当前外观、实时 Penumbra 状态并保存；随后由 Tick 无干扰抓拍全身封面。</summary>
+    public ModPreset? SaveCurrentOutfit(string name, out string feedback)
+    {
+        name = (name ?? string.Empty).Trim();
+        if (name.Length == 0)
+        {
+            feedback = "请先给这套搭配起个名字。";
+            return null;
+        }
+        if (name.Length > 40) name = name[..40];
+        if (_autoCapture.IsRunning)
+        {
+            feedback = "正在自动拍图，请等这一轮结束后再保存当前穿搭。";
+            return null;
+        }
+        if (!_appearance.IsAvailable)
+        {
+            feedback = "Glamourer 未连接，无法捕获全身与捏脸外观。";
+            return null;
+        }
+        var state = _appearance.CapturePlayerStateBase64();
+        if (string.IsNullOrWhiteSpace(state))
+        {
+            feedback = "没能读取角色当前外观，请确认角色已登录后再试。";
+            return null;
+        }
+
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        var colId = _indexService.CurrentCollectionId;
+        if (colId == Guid.Empty)
+        {
+            feedback = "Penumbra 未连接，无法记录当前合集里的 Mod 状态。";
+            return null;
+        }
+
+        var preset = new ModPreset
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = name,
+            CollectionName = _indexService.CurrentCollectionName,
+            GlamourerStateBase64 = state,
+            CreatedAtUtc = DateTime.UtcNow,
+            IsFavorite = false,
+            HeelOffset = CaptureCurrentHeelOffset(),
+        };
+        foreach (var mod in _indexService.GetSnapshot())
+        {
+            if (!mod.IsEnabled || !IsOutfitMod(mod)) continue;
+            if (!_modSource.TryGetModSettings(colId, mod.DirectoryName, out var enabled, out var priority, out var settings)) continue;
+            if (!enabled) continue;
+            preset.EnabledMods.Add(new PresetModState
+            {
+                ModDir = mod.DirectoryName,
+                DisplayName = mod.DisplayName,
+                Enabled = true,
+                Priority = priority,
+                Settings = CloneSettings(settings),
+            });
+        }
+
+        _config.Presets ??= new List<ModPreset>();
+        _config.Presets.Insert(0, preset);
+        _saveConfig();
+
+        // 120ms 隐藏窗口再截图，避免把衣橱按钮拍进封面。
+        _capturePresetId = preset.Id;
+        _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(120);
+        feedback = $"已保存「{preset.Name}」（{preset.EnabledMods.Count} 个关键 Mod），正在准备拍全身封面…";
+        Notify(feedback, false);
+        return preset;
+    }
+
+    public bool RephotoPreset(ModPreset preset, out string feedback)
+    {
+        if (preset == null || string.IsNullOrWhiteSpace(preset.Id)) { feedback = "找不到这套搭配。"; return false; }
+        if (_autoCapture.IsRunning) { feedback = "正在自动拍图，请稍后再重拍整套封面。"; return false; }
+        _capturePresetId = preset.Id;
+        _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(120);
+        _previewCache.ClearMemoryCache();
+        feedback = $"正在为「{preset.Name}」重拍全身封面…";
+        Notify(feedback, false);
+        return true;
+    }
+
+    public bool TryPastePresetCover(ModPreset preset, out string feedback)
+    {
+        if (preset == null || string.IsNullOrWhiteSpace(preset.Id)) { feedback = "找不到这套搭配。"; return false; }
+        var key = PreviewKey(preset.Id);
+        if (!_previewCache.TryPasteFromClipboard(key, out var message)) { feedback = message; return false; }
+        var paths = _previewCache.GetPreviewPaths(key);
+        if (paths.Count == 0) { feedback = "贴图已保存，但未能定位新封面文件。"; return false; }
+        preset.CoverImagePath = paths[0];
+        _previewCache.ClearMemoryCache();
+        _saveConfig();
+        feedback = $"已为「{preset.Name}」更新封面。";
+        Notify(feedback, false);
+        return true;
+    }
+
+    private static Dictionary<string, List<string>> CloneSettings(IDictionary<string, List<string>>? source)
+    {
+        var copy = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (source == null) return copy;
+        foreach (var (key, values) in source)
+            copy[key] = values == null ? new List<string>() : new List<string>(values);
+        return copy;
+    }
+
+    private bool IsOutfitMod(ModEntry mod)
+    {
+        if (mod.Categories == null || mod.Categories.Count == 0) return false;
+        foreach (var category in mod.Categories)
+            if (_outfitCategories.Contains(category)) return true;
+        return false;
+    }
+
+    /// <summary>单击整套卡片的入口：先换上 Penumbra 组合并 Redraw，450ms 后再补穿完整 Glamourer 外观。</summary>
+    public bool ApplyPreset(ModPreset preset, out string feedback)
+    {
+        _temporaryOutfitDepth++;
+        try
+        {
+            return ApplyPresetCore(preset, out feedback);
+        }
+        finally
+        {
+            _temporaryOutfitDepth--;
+        }
+    }
+
+    /// <summary>
+    /// 把套装的 Glamourer 快照直接应用到当前选中的其他目标（他人 / 宠物 / NPC）。
+    /// 只写入目标的外观，不改动自己的 Mod 开关、当前穿搭与备份。
+    /// </summary>
+    public bool ApplyPresetToObject(ModPreset preset, int objectIndex, out string feedback)
+    {
+        if (preset == null) { feedback = "找不到这套搭配。"; return false; }
+        if (string.IsNullOrWhiteSpace(preset.GlamourerStateBase64)) { feedback = "这套旧记录没有完整外观快照，无法应用到目标。"; return false; }
+        if (objectIndex <= 0) { feedback = "目标无效：请先在游戏里选中要换装的玩家 / 宠物。"; return false; }
+        if (_autoCapture.IsRunning) { feedback = "正在拍图或散件试穿，请稍候再应用。"; return false; }
+        if (_capturePresetId != null) { feedback = "正在给新搭配拍全身封面，拍完再应用。"; return false; }
+        if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法应用整套外观。"; return false; }
+        bool ok = _appearance.ApplyPlayerStateBase64(preset.GlamourerStateBase64, objectIndex);
+        feedback = ok ? string.Empty : "Glamourer 拒绝了这次目标应用（目标可能已离开或不受支持）";
+        _log.Information($"[Mixwell] [衣橱] ApplyPresetToObject '{preset.Name}' target={objectIndex} ok={ok}");
+        return ok;
+    }
+
+    private bool ApplyPresetCore(ModPreset preset, out string feedback, bool? includeWeaponOverride = null)
+    {
+        if (preset == null) { feedback = "找不到这套搭配。"; return false; }
+        if (string.IsNullOrWhiteSpace(preset.GlamourerStateBase64))
+        {
+            feedback = "这套旧记录没有完整外观快照，无法一键换装；可作为普通 Mod 组合查看。";
+            return false;
+        }
+        if (_autoCapture.IsRunning) { feedback = "正在拍图或散件试穿，请稍候再换整套。"; return false; }
+        if (_capturePresetId != null) { feedback = "正在给新搭配拍全身封面，拍完就可以换装。"; return false; }
+        if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法应用整套外观。"; return false; }
+
+        // 单张/批量散件试穿在收尾后也可能留下 450ms 的延迟还原；整套接管前必须一并取消，
+        // 否则旧试穿回调可能在整套外观之后到达，把新换上的全身照又覆盖掉。
+        _autoCapture.CancelPendingAppearanceCallbacks();
+        bool starting = _activePresetId == null;
+        bool hadTryOn = _autoCapture.ActiveTryOnModDir != null;
+        if (starting)
+        {
+            var original = _autoCapture.SuspendTryOnForPreset();
+            if (string.IsNullOrWhiteSpace(original))
+            {
+                if (hadTryOn) { _modSource.RedrawSelf(); _indexService.RefreshLivePenumbraStatesAndConflicts(); }
+                feedback = "没能备份当前原穿搭的 Glamourer 状态，为安全起见没有换装。";
+                return false;
+            }
+            _originalGlamourerBase64 = original;
+            _originalMods.Clear();
+            _pendingRestoreBase64 = null;
+            _pendingRestoreAtUtc = default;
+        }
+        _pendingApplyBase64 = null;
+        _pendingApplyAtUtc = default;
+
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        var colId = _indexService.CurrentCollectionId;
+        if (colId == Guid.Empty)
+        {
+            if (starting) { _originalGlamourerBase64 = null; _originalMods.Clear(); }
+            if (hadTryOn) _modSource.RedrawSelf();
+            feedback = "Penumbra 未连接或当前没有可用合集。";
+            return false;
+        }
+
+        var targets = new List<PresetModState>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (preset.EnabledMods != null)
+        {
+            foreach (var item in preset.EnabledMods)
+            {
+                if (item == null || string.IsNullOrWhiteSpace(item.ModDir)) continue;
+                if (!seen.Add(item.ModDir)) continue;
+                targets.Add(new PresetModState
+                {
+                    ModDir = item.ModDir,
+                    DisplayName = item.DisplayName ?? string.Empty,
+                    Enabled = item.Enabled,
+                    Priority = item.Priority,
+                    Settings = CloneSettings(item.Settings),
+                });
+            }
+        }
+
+        // 首次遇到的目标 Mod（原先是关闭的）也要先备份，之后切到别的套装才能恢复为关闭。
+        foreach (var target in targets)
+        {
+            if (_originalMods.ContainsKey(target.ModDir)) continue;
+            if (_modSource.TryGetModSettings(colId, target.ModDir, out var en, out var pr, out var settings))
+                _originalMods[target.ModDir] = new ModStateBackup { Enabled = en, Priority = pr, Settings = CloneSettings(settings) };
+        }
+
+        int failedRestore = RestoreModStates(colId, _originalMods);
+
+        // EnabledMods 只记录保存时穿着的 Mod；先把其他仍启用着的服装类 Mod 归位为关闭，
+        // 才能从原穿搭或另一套搭配完整切到这一套（仍先备份原状态，还原时可重新启用）。
+        int failedDisableExtras = 0;
+        foreach (var mod in _indexService.GetSnapshot())
+        {
+            if (!IsOutfitMod(mod) || seen.Contains(mod.DirectoryName)) continue;
+            if (!_modSource.TryGetModSettings(colId, mod.DirectoryName, out var liveEnabled, out var livePriority, out var liveSettings) || !liveEnabled) continue;
+            if (!_originalMods.ContainsKey(mod.DirectoryName))
+                _originalMods[mod.DirectoryName] = new ModStateBackup { Enabled = liveEnabled, Priority = livePriority, Settings = CloneSettings(liveSettings) };
+            if (!_modSource.TrySetModEnabled(colId, mod.DirectoryName, false)) failedDisableExtras++;
+        }
+
+        var missing = new List<string>();
+        int failedSettings = 0;
+        foreach (var target in targets)
+        {
+            if (!_originalMods.ContainsKey(target.ModDir)) { missing.Add(target.DisplayName.Length > 0 ? target.DisplayName : target.ModDir); continue; }
+            var enabled = target.Enabled && _modSource.TrySetModEnabled(colId, target.ModDir, true);
+            if (!_modSource.TrySetModPriority(colId, target.ModDir, target.Priority)) enabled = false;
+            if (!enabled) { missing.Add(target.DisplayName.Length > 0 ? target.DisplayName : target.ModDir); continue; }
+            foreach (var (group, options) in target.Settings)
+            {
+                if (options == null || options.Count == 0) continue;
+                if (!_modSource.TrySetModSettings(colId, target.ModDir, group, options)) failedSettings++;
+            }
+        }
+
+        _modSource.RedrawSelf();
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+
+        _activePresetId = preset.Id;
+        _pendingApplyBase64 = preset.GlamourerStateBase64;
+        _pendingApplyAtUtc = DateTime.UtcNow.AddMilliseconds(GlamourerReapplyDelayMs);
+        _pendingIncludeWeapon = includeWeaponOverride ?? preset.IncludeWeapon;
+        _pendingApplyObjectIndex = 0;
+        _pendingRestoreBase64 = null;
+        _pendingRestoreAtUtc = default;
+
+        // 套装记录的当前高跟高度随全身一起恢复；旧预设没有该字段时不强行覆盖原生规则。
+        if (_simpleHeels?.IsAvailable == true)
+        {
+            if (preset.HeelOffset.HasValue) _simpleHeels.TrySetLocalHeelOffset(preset.HeelOffset.Value);
+            else _simpleHeels.ClearOwnedOverride(); // 旧套装的临时高跟不应泄漏到未记录高度的新套装
+        }
+
+        bool partial = missing.Count > 0 || failedSettings > 0 || failedRestore > 0 || failedDisableExtras > 0;
+        feedback = partial
+            ? $"已换上「{preset.Name}」：{targets.Count - missing.Count} 个 Mod 就位；{missing.Count} 个未安装，{failedSettings} 组选项未写入，{failedDisableExtras} 个非目标 Mod 未关闭。原穿搭已备份。"
+            : $"已换上「{preset.Name}」：{targets.Count} 个 Mod 就位，正在补穿全身外观…";
+        _log.Information($"[Mixwell] [衣橱] ApplyPreset '{preset.Name}' col={colId} targets={targets.Count} missing={missing.Count} settingsFailed={failedSettings} baselineRestoreWarnings={failedRestore} extraDisableWarnings={failedDisableExtras}; includeWeapon={_pendingIncludeWeapon}; Glamourer due +{GlamourerReapplyDelayMs}ms");
+        Notify(feedback, partial);
+        return true;
+    }
+
+    private int RestoreModStates(Guid colId, Dictionary<string, ModStateBackup> states)
+    {
+        int failures = 0;
+        foreach (var (dir, state) in states)
+        {
+            if (!_modSource.TrySetModEnabled(colId, dir, state.Enabled)) failures++;
+            if (!_modSource.TrySetModPriority(colId, dir, state.Priority)) failures++;
+            foreach (var (group, options) in state.Settings)
+            {
+                if (options == null || options.Count == 0) continue;
+                if (!_modSource.TrySetModSettings(colId, dir, group, options)) failures++;
+            }
+        }
+        return failures;
+    }
+
+    /// <summary>暖橙色「还原原穿搭」：恢复进衣橱前的 Penumbra 状态与 Glamourer 全身外观。</summary>
+    public bool RestoreOriginalOutfit(out string feedback)
+    {
+        _temporaryOutfitDepth++;
+        try
+        {
+            return RestoreOriginalOutfitCore(out feedback);
+        }
+        finally
+        {
+            _temporaryOutfitDepth--;
+        }
+    }
+
+    private bool RestoreOriginalOutfitCore(out string feedback)
+    {
+        if (_autoCapture.IsRunning) { feedback = "自动拍图进行中，请等结束后再还原原穿搭。"; return false; }
+        if (_activePresetId == null && string.IsNullOrWhiteSpace(_originalGlamourerBase64))
+        {
+            feedback = "当前没有穿着整套搭配。";
+            return false;
+        }
+        _pendingApplyBase64 = null;
+        _pendingApplyAtUtc = default;
+        _autoCapture.CancelPendingAppearanceCallbacks();
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        var colId = _indexService.CurrentCollectionId;
+        int failures = colId == Guid.Empty ? _originalMods.Count : RestoreModStates(colId, _originalMods);
+        _modSource.RedrawSelf();
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+
+        if (!string.IsNullOrWhiteSpace(_originalGlamourerBase64))
+        {
+            if (!_appearance.ApplyPlayerStateBase64(_originalGlamourerBase64))
+            {
+                feedback = "Penumbra 状态已还原，但 Glamourer 应用失败；备份仍保留，可稍后再点一次还原。";
+                Notify(feedback, true);
+                return false;
+            }
+            _pendingRestoreBase64 = _originalGlamourerBase64;
+            _pendingRestoreAtUtc = DateTime.UtcNow.AddMilliseconds(GlamourerReapplyDelayMs);
+        }
+        _activePresetId = null;
+        _originalGlamourerBase64 = null;
+        _originalMods.Clear();
+        _simpleHeels?.ClearOwnedOverride();
+        feedback = failures > 0 ? $"已还原原穿搭（{failures} 项旧状态未能完全写回，详见日志）。" : "已还原原穿搭。";
+        _log.Information($"[Mixwell] [衣橱] RestoreOriginalOutfit warnings={failures}");
+        Notify(feedback, failures > 0);
+        return true;
+    }
+
+    /// <summary>开始任意散件试穿前调用：回到原穿搭并结束整套会话，再把会话交给 AutoCapture。</summary>
+    public void ReleaseForModTryOn()
+    {
+        _temporaryOutfitDepth++;
+        try
+        {
+            ReleaseForModTryOnCore();
+        }
+        finally
+        {
+            _temporaryOutfitDepth--;
+        }
+    }
+
+    private void ReleaseForModTryOnCore()
+    {
+        if (!HasActiveOutfit && _originalGlamourerBase64 == null) return;
+        if (_autoCapture.IsRunning) return;
+        _pendingApplyBase64 = null;
+        _pendingApplyAtUtc = default;
+        _pendingRestoreBase64 = null;
+        _pendingRestoreAtUtc = default;
+        _autoCapture.CancelPendingAppearanceCallbacks();
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        var colId = _indexService.CurrentCollectionId;
+        if (colId != Guid.Empty) RestoreModStates(colId, _originalMods);
+        _modSource.RedrawSelf();
+        if (!string.IsNullOrWhiteSpace(_originalGlamourerBase64))
+            _appearance.ApplyPlayerStateBase64(_originalGlamourerBase64);
+        _originalMods.Clear();
+        _originalGlamourerBase64 = null;
+        _activePresetId = null;
+        _simpleHeels?.ClearOwnedOverride();
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        _log.Information("[Mixwell] [衣橱] 已还原原穿搭并把会话交还给散件试穿");
+    }
+
+    public bool RenamePreset(ModPreset preset, string newName, out string feedback)
+    {
+        newName = (newName ?? string.Empty).Trim();
+        if (preset == null) { feedback = "找不到这套搭配。"; return false; }
+        if (newName.Length == 0) { feedback = "套装名不能为空。"; return false; }
+        if (newName.Length > 40) newName = newName[..40];
+        preset.Name = newName;
+        _saveConfig();
+        feedback = $"已重命名为「{newName}」。";
+        Notify(feedback, false);
+        return true;
+    }
+
+    /// <summary>
+    /// 写入套装的两层职业绑定。同级别迁移去重：某职业的单独绑定迁移到当前套装时从其他套装移除；
+    /// 某职能组的绑定同理。跨级别互不破坏：显式职业绑定绝不会清掉别套的职能组，反之亦然；
+    /// 同一套装可以同时保留显式职业与职能组，由解析器按级别优先。
+    /// </summary>
+    public bool SetPresetBindings(ModPreset preset, IEnumerable<uint> jobIds, IEnumerable<string> roleGroups, out string feedback)
+    {
+        if (preset == null)
+        {
+            feedback = "找不到这套搭配。";
+            return false;
+        }
+        if (_config.Presets == null || !_config.Presets.Any(p => ReferenceEquals(p, preset) || string.Equals(p.Id, preset.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            feedback = "这套搭配已不在衣橱列表中，无法设置绑定。";
+            return false;
+        }
+
+        var normalizedJobs = (jobIds ?? Enumerable.Empty<uint>()).Where(id => id != 0).Distinct().OrderBy(id => id).ToList();
+        var normalizedRoles = new List<string>();
+        var invalidRoles = new List<string>();
+        foreach (var raw in roleGroups ?? Enumerable.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var role = JobCatalog.NormalizeRoleGroup(raw);
+            if (role == null)
+            {
+                invalidRoles.Add(raw.Trim());
+                continue;
+            }
+            if (!normalizedRoles.Contains(role, StringComparer.OrdinalIgnoreCase)) normalizedRoles.Add(role);
+        }
+
+        preset.BoundJobIds ??= new List<uint>();
+        preset.BoundRoleGroups ??= new List<string>();
+        var jobSet = new HashSet<uint>(normalizedJobs);
+        var roleSet = new HashSet<string>(normalizedRoles, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var other in _config.Presets)
+        {
+            if (other == null || ReferenceEquals(other, preset) || string.Equals(other.Id, preset.Id, StringComparison.OrdinalIgnoreCase)) continue;
+            // 仅在同一个绑定级别内迁移：职业级从其他套装的 BoundJobIds 移出，组级从 BoundRoleGroups 移出。
+            if (other.BoundJobIds is { Count: > 0 } && jobSet.Count > 0)
+                other.BoundJobIds.RemoveAll(id => jobSet.Contains(id));
+            if (other.BoundRoleGroups is { Count: > 0 } && roleSet.Count > 0)
+                other.BoundRoleGroups.RemoveAll(g => JobCatalog.NormalizeRoleGroup(g) is { } ng && roleSet.Contains(ng));
+        }
+
+        preset.BoundJobIds = normalizedJobs;
+        preset.BoundRoleGroups = normalizedRoles;
+        _saveConfig();
+
+        var parts = new List<string>();
+        parts.Add(normalizedJobs.Count > 0 ? $"单独绑定 {normalizedJobs.Count} 个职业" : "未单独绑定职业");
+        parts.Add(normalizedRoles.Count > 0 ? $"职能组 {string.Join("/", normalizedRoles)}" : "未绑定职能组");
+        feedback = $"「{preset.Name}」绑定已保存：{string.Join("，", parts)}。";
+        if (invalidRoles.Count > 0) feedback += $" 已忽略无效职能组：{string.Join("/", invalidRoles.Distinct(StringComparer.OrdinalIgnoreCase))}。";
+        Notify(feedback, invalidRoles.Count > 0);
+        return true;
+    }
+
+    /// <summary>更新套装备注与「同时保存武器」标记（用于编辑备注、增强保存弹窗的二次确认）。</summary>
+    public void UpdatePresetMetadata(ModPreset preset, string note, bool includeWeapon)
+    {
+        if (preset == null) return;
+        preset.Note = (note ?? string.Empty).Trim();
+        preset.IncludeWeapon = includeWeapon;
+        _saveConfig();
+    }
+
+    public bool TogglePresetFavorite(ModPreset preset)
+    {
+        if (preset == null) return false;
+        preset.IsFavorite = !preset.IsFavorite;
+        _saveConfig();
+        return preset.IsFavorite;
+    }
+
+    public void ToggleModFavorite(ModEntry mod)
+    {
+        if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) return;
+        _config.FavoriteModDirs ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!_config.FavoriteModDirs.Remove(mod.DirectoryName))
+            _config.FavoriteModDirs.Add(mod.DirectoryName);
+        _saveConfig();
+    }
+
+    /// <summary>删除只影响 ModAtlas 内的搭配与封面索引，不碰任何 Mod 文件或 Penumbra 设置。</summary>
+    public bool DeletePreset(ModPreset preset, out string feedback)
+    {
+        if (preset == null) { feedback = "找不到这套搭配。"; return false; }
+        if (IsWearingPreset(preset.Id))
+        {
+            if (!RestoreOriginalOutfit(out _))
+            {
+                feedback = "正在穿的搭配暂时无法还原，为安全起见先不删除。";
+                return false;
+            }
+        }
+        if (string.Equals(_capturePresetId, preset.Id, StringComparison.OrdinalIgnoreCase))
+            _capturePresetId = null;
+        _config.Presets.Remove(preset);
+        _saveConfig();
+        feedback = $"已从我的搭配中删除「{preset.Name}」，Mod 文件未受影响。";
+        Notify(feedback, false);
+        return true;
+    }
+
+    public void Tick()
+    {
+        var now = DateTime.UtcNow;
+        if (_capturePresetId != null && now >= _captureAfterUtc)
+        {
+            var id = _capturePresetId;
+            _capturePresetId = null;
+            var preset = _config.Presets?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (preset != null)
+            {
+                var key = PreviewKey(id);
+                if (_previewCache.TryCaptureGameWindowCenter(key, out var savedPath) && !string.IsNullOrWhiteSpace(savedPath))
+                {
+                    preset.CoverImagePath = savedPath;
+                    _previewCache.ClearMemoryCache();
+                    _saveConfig();
+                    Notify($"「{preset.Name}」已保存并拍好全身封面，点一下就能穿。", false);
+                }
+                else
+                {
+                    Notify($"「{preset.Name}」已保存，但这次没有抓到封面；右键卡片可重拍或粘贴图片。", true);
+                }
+            }
+        }
+
+        if (_pendingApplyBase64 != null && now >= _pendingApplyAtUtc)
+        {
+            var state = _pendingApplyBase64;
+            var includeWeapon = _pendingIncludeWeapon;
+            var targetObject = _pendingApplyObjectIndex;
+            _pendingApplyBase64 = null;
+            _pendingApplyAtUtc = default;
+            // includeWeapon=false 时保留玩家当前主副手，只补穿非武器部位，避免自动换装时武器闪烁。
+            var ok = _appearance.ApplyPlayerStateBase64Partial(state, includeWeapon, targetObject);
+            _log.Information($"[Mixwell] [衣橱] 450ms 延迟补穿 Glamourer：{ok} (includeWeapon={includeWeapon}, object={targetObject})");
+            if (!ok) Notify("Penumbra 已切换，但 Glamourer 延迟补穿失败，请重试或还原原穿搭。", true);
+        }
+
+        if (_pendingRestoreBase64 != null && now >= _pendingRestoreAtUtc)
+        {
+            var state = _pendingRestoreBase64;
+            _pendingRestoreBase64 = null;
+            _pendingRestoreAtUtc = default;
+            _appearance.ApplyPlayerStateBase64(state);
+            _log.Information("[Mixwell] [衣橱] 已补回原 Glamourer 外观");
+        }
+
+        TickJobChange(now);
+    }
+
+    /// <summary>散件衣橱接管时取消尚未触发的整套延迟补穿/还原，避免旧回调覆盖新局部外观。</summary>
+    public void CancelPendingForWardrobe()
+    {
+        _pendingApplyBase64 = null;
+        _pendingApplyAtUtc = default;
+        _pendingIncludeWeapon = false;
+        _pendingApplyObjectIndex = 0;
+        _pendingRestoreBase64 = null;
+        _pendingRestoreAtUtc = default;
+    }
+
+    /// <summary>切职业自动换装监听：首次登录只记录；变更后 600ms 防抖；关闭开关不触发。</summary>
+    private void TickJobChange(DateTime now)
+    {
+        uint currentJob;
+        try
+        {
+            currentJob = _objectTable?.LocalPlayer?.ClassJob.RowId ?? 0;
+        }
+        catch (Exception ex)
+        {
+            _log.Debug($"[Mixwell] [衣橱] 读取当前职业失败：{ex.Message}");
+            currentJob = 0;
+        }
+
+        if (currentJob == 0)
+        {
+            // 登出/读不到角色时清掉观察基线，下次登录重新按首次只记录处理。
+            _lastObservedJobId = 0;
+            _pendingJobSwitchAtUtc = null;
+            _pendingJobSwitchId = 0;
+            return;
+        }
+
+        if (_lastObservedJobId == 0)
+        {
+            _lastObservedJobId = currentJob;
+            _log.Information($"[Mixwell] [衣橱] 登录记录当前职业 RowId={currentJob}，本次不自动换装。");
+            return;
+        }
+
+        if (currentJob != _lastObservedJobId)
+        {
+            _lastObservedJobId = currentJob;
+            _pendingJobSwitchId = currentJob;
+            _pendingJobSwitchAtUtc = _config.AutoApplyOnJobChange ? now.AddMilliseconds(JobSwitchDebounceMs) : null;
+            if (_config.AutoApplyOnJobChange)
+                _log.Information($"[Mixwell] [衣橱] 检测到切职业 -> {currentJob}，{JobSwitchDebounceMs}ms 防抖后自动匹配。");
+            return;
+        }
+
+        if (_pendingJobSwitchAtUtc == null || now < _pendingJobSwitchAtUtc.Value) return;
+        var jobId = _pendingJobSwitchId;
+        _pendingJobSwitchAtUtc = null;
+        if (!_config.AutoApplyOnJobChange || jobId != currentJob) return;
+        if (_autoCapture.IsRunning || _capturePresetId != null || IsApplying)
+        {
+            _log.Information($"[Mixwell] [衣橱] 职业 {jobId} 自动换装因当前正在拍图/应用其他外观，本次跳过。");
+            return;
+        }
+
+        var matched = ResolvePresetForJob(jobId);
+        if (matched != null)
+        {
+            var applied = ApplyPreset(matched, out var feedback);
+            if (!applied)
+            {
+                Notify(feedback, true);
+                _log.Warning($"[Mixwell] [衣橱] 切职业 {jobId} 自动换装失败：{feedback}");
+            }
+        }
+
+        // 无论是否有整套预设，都交给衣橱叠加该职业绑定的武器（若已绑定）。
+        AfterAutoPresetApplied?.Invoke(jobId);
+    }
+
+    /// <summary>严格按 单独绑定(job) > 职能组(current role) > 全职业("All") 查找匹配套装；同级取配置顺序第一套。</summary>
+    public ModPreset? ResolvePresetForJob(uint jobId)
+    {
+        if (jobId == 0) return null;
+        var presets = _config.Presets ?? new List<ModPreset>();
+        foreach (var preset in presets)
+        {
+            if (preset?.BoundJobIds != null && preset.BoundJobIds.Contains(jobId)) return preset;
+        }
+
+        var role = _indexService.Jobs?.GetRoleGroup(jobId);
+        if (!string.IsNullOrWhiteSpace(role) && !string.Equals(role, JobCatalog.UnknownRoleGroup, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var preset in presets)
+            {
+                if (preset?.BoundRoleGroups != null && preset.BoundRoleGroups.Any(g => string.Equals(g, role, StringComparison.OrdinalIgnoreCase))) return preset;
+            }
+        }
+
+        foreach (var preset in presets)
+        {
+            if (preset?.BoundRoleGroups != null && preset.BoundRoleGroups.Any(g => string.Equals(g, JobCatalog.AllRoleGroup, StringComparison.OrdinalIgnoreCase))) return preset;
+        }
+        return null;
+    }
+
+    private float? CaptureCurrentHeelOffset()
+        => _simpleHeels?.IsAvailable == true && _simpleHeels.TryGetCurrentHeelOffset(out var offset) ? offset : null;
+
+    public void Dispose()
+    {
+        _capturePresetId = null;
+        if (_activePresetId != null || _originalGlamourerBase64 != null)
+        {
+            RestoreOriginalOutfit(out _);
+            _pendingApplyBase64 = null;
+            _pendingRestoreBase64 = null;
+        }
+    }
+}

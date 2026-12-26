@@ -1,0 +1,21 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+
+# Local logs, agent notes & scratch experiments
+*.log
+_scratch/
+%SystemDrive%/
+HANDOFF.md
+AGENTS.md
+
+# Local packaged release zips (upload to GitHub Releases instead of committing)
+dist/
+
+# OS
+Thumbs.db
+.DS_Store

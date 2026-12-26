@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using ModAtlas.Core.Interfaces;
+using ModAtlas.Modules.DynamicPriority;
+using ModAtlas.Services;
+using ModAtlas.UI;
+
+namespace ModAtlas;
+
+/// <summary>
+/// 插件组合根（Composition Root）：保持极简装配，所有核心能力通过接口与可插拔模块解耦，便于后续无缝扩展。
+/// </summary>
+public sealed class Plugin : IDalamudPlugin
+{
+    public string Name => "Mixwell";
+
+    private const string CmdMain = "/mixwell";
+    private const string CmdShort = "/mix";
+    private const string CmdDynamicPriority = "/pdp";
+
+    private readonly IDalamudPluginInterface _pi;
+    private readonly ICommandManager _commands;
+    private readonly IFramework _framework;
+    private readonly IChatGui _chatGui;
+    private readonly WindowSystem _windowSystem = new("Mixwell");
+
+    private readonly Configuration _config;
+    private readonly IModSourceAdapter _modSource;
+    private readonly IAppearanceAdapter _appearance;
+    private readonly SimpleHeelsAdapter _simpleHeels;
+    private readonly CustomizePlusAdapter _customizePlus;
+    private readonly ModIndexService _indexService;
+    private readonly PreviewCacheService _previewCache;
+    private readonly GearsetSwitcherService _gearsetSwitcher;
+    private readonly AutoCaptureService _autoCapture;
+    private readonly PresetService _presetService;
+    private readonly WardrobeSlotService _wardrobe;
+    private readonly InboxWatcherService _inbox;
+    private readonly SelfTestService _selfTest;
+    private readonly DynamicPriorityService _dynamicPriorityService;
+    private readonly DynamicPriorityModule _dynamicPriorityModule;
+    private readonly List<IFeatureModule> _featureModules = new();
+
+    private readonly MainWindow _mainWindow;
+    private readonly InboxWindow _inboxWindow;
+    private readonly SettingsWindow _settingsWindow;
+
+    public Plugin(
+        IDalamudPluginInterface pluginInterface,
+        ICommandManager commandManager,
+        IDataManager dataManager,
+        ITextureProvider textureProvider,
+        IFramework framework,
+        IPluginLog pluginLog,
+        IChatGui chatGui,
+        IObjectTable objectTable,
+        ICondition condition,
+        ITargetManager targetManager)
+    {
+        _pi = pluginInterface;
+        _commands = commandManager;
+        _framework = framework;
+        _chatGui = chatGui;
+
+        // 必须在 GetPluginConfig() 之前执行：InternalName 改为 Mixwell 后 Dalamud 会读取全新的
+        // pluginConfigs\Mixwell.json 与 pluginConfigs\Mixwell\，先把旧 ModAtlas 配置与缓存/封面无感迁移过来。
+        MixwellMigration.Run(_pi, pluginLog);
+
+        _config = _pi.GetPluginConfig() as Configuration ?? new Configuration();
+        _config.DynamicPriority ??= new DynamicPriorityConfig();
+        _config.DynamicPriority.Normalize();
+        var dataDir = _pi.GetPluginConfigDirectory();
+
+        // 首次加载且旧独立插件配置存在时，自动把其完整设置迁移到 Mixwell 的 DynamicPriority 节点。
+        DynamicPriorityMigration.TryMigrateLegacy(_config, pluginLog, SaveConfig);
+
+        // 1. 外部插件 IPC 适配层（解耦版本差异）
+        _modSource = new PenumbraAdapter(_pi, pluginLog);
+        _appearance = new GlamourerAdapter(_pi, pluginLog);
+        _simpleHeels = new SimpleHeelsAdapter(_pi, pluginLog);
+        _customizePlus = new CustomizePlusAdapter(_pi, pluginLog);
+
+        // 2. 可插拔分类器管线（未来可直接追加 AI 分类器）
+        var luminaCatalog = new LuminaCatalogService(dataManager, pluginLog);
+        var classifiers = new IModClassifier[]
+        {
+            new LuminaPathClassifier(luminaCatalog),
+            new KeywordRuleClassifier(_config)
+        };
+
+        // 3. 核心业务服务
+        _indexService = new ModIndexService(_config, _modSource, classifiers, pluginLog, dataDir);
+        _previewCache = new PreviewCacheService(_config, textureProvider, pluginLog, dataDir, SaveConfig);
+        _gearsetSwitcher = new GearsetSwitcherService(objectTable, condition, pluginLog);
+        _autoCapture = new AutoCaptureService(_config, _modSource, _appearance, _indexService, _previewCache, pluginLog, SaveConfig, _gearsetSwitcher, objectTable);
+        // objectTable 是切职业自动换装（600ms 防抖）的必需依赖，必须作为第 9 个参数传入。
+        _presetService = new PresetService(_config, _modSource, _appearance, _indexService, _previewCache, _autoCapture, pluginLog, SaveConfig, objectTable, _simpleHeels);
+        _wardrobe = new WardrobeSlotService(_config, _modSource, _appearance, _indexService, _autoCapture, pluginLog, SaveConfig, _presetService, objectTable, _simpleHeels, _customizePlus);
+        // 切职业自动换装成功后，叠加该职业单独绑定的武器（散件临时层）。
+        _presetService.AfterAutoPresetApplied = jobId => _wardrobe.ApplyBoundWeaponForJob(jobId, out _);
+        _inbox = new InboxWatcherService(_config, _modSource, _indexService, _previewCache, pluginLog, dataDir);
+        _selfTest = new SelfTestService(_modSource, _appearance, _indexService, _previewCache, pluginLog, dataDir);
+
+        // 4. 自动提权：原 PenumbraDynamicPriority 的完整服务，作为一个内置功能模块接入。
+        //    整套换装/试穿/拍图临时改写 Penumbra 时自动让路，避免把 Mixwell 的临时优先级冲乱。
+        _dynamicPriorityService = new DynamicPriorityService(
+            _pi,
+            _config.DynamicPriority,
+            pluginLog,
+            _chatGui,
+            _framework,
+            SaveConfig,
+            () => _autoCapture.IsRunning || _autoCapture.ActiveTryOnModDir != null || _presetService.IsApplying || _wardrobe.IsApplying,
+            dir => _indexService.IsBaseBodyModDir(dir));
+        _dynamicPriorityModule = new DynamicPriorityModule(_config.DynamicPriority, _dynamicPriorityService);
+        _featureModules.Add(_dynamicPriorityModule);
+
+        // 其余可扩展功能模块（阶段二「外观预设」、阶段三「自动切换」后续直接注册到 _featureModules）。
+
+        // 5. UI 窗口装配
+        _inboxWindow = new InboxWindow(_inbox);
+        _settingsWindow = new SettingsWindow(_config, _indexService, _inbox, _previewCache, _selfTest, SaveConfig, _modSource, _autoCapture, _presetService, _dynamicPriorityModule, onResetWindowGeometry: ResetMainWindowGeometryFromSettings);
+        _mainWindow = new MainWindow(
+            _config,
+            _modSource,
+            _appearance,
+            _indexService,
+            _previewCache,
+            _autoCapture,
+            _inbox,
+            _selfTest,
+            _featureModules,
+            () => _inboxWindow.IsOpen = true,
+            () => _settingsWindow.IsOpen = true,
+            SaveConfig,
+            _presetService,
+            _wardrobe,
+            _gearsetSwitcher,
+            objectTable,
+            targetManager,
+            pluginLog,
+            _simpleHeels,
+            _customizePlus,
+            _pi.AssemblyLocation.DirectoryName);
+
+        _windowSystem.AddWindow(_mainWindow);
+        _windowSystem.AddWindow(_inboxWindow);
+        _windowSystem.AddWindow(_settingsWindow);
+
+        _pi.UiBuilder.Draw += _windowSystem.Draw;
+        _pi.UiBuilder.OpenMainUi += ToggleMainWindow;
+        _pi.UiBuilder.OpenConfigUi += OpenSettingsWindow;
+        _framework.Update += OnFrameworkUpdate;
+
+        _commands.AddHandler(CmdMain, new CommandInfo(OnCommand) { HelpMessage = "打开/关闭 Mixwell 模组图库" });
+        _commands.AddHandler(CmdShort, new CommandInfo(OnCommand) { HelpMessage = "打开/关闭 Mixwell 模组图库（简写）" });
+        _commands.AddHandler(CmdDynamicPriority, new CommandInfo(OnDynamicPriorityCommand)
+        {
+            HelpMessage = "打开 Mixwell 的自动提权设置；/pdp on|off|compact 控制自动排序",
+        });
+
+        // 后台增量扫描 Mod 目录，不阻塞游戏启动
+        _indexService.StartBackgroundScan(forceFullRescan: false);
+    }
+
+    private void OnFrameworkUpdate(IFramework framework)
+    {
+        _autoCapture.Tick();
+        _presetService.Tick();
+        _wardrobe.Tick();
+        _mainWindow.TickWardrobe();
+    }
+
+    private void OnCommand(string command, string args)
+    {
+        if (args.Trim().Equals("test", System.StringComparison.OrdinalIgnoreCase))
+        {
+            _selfTest.RunAll();
+            return;
+        }
+        ToggleMainWindow();
+    }
+
+    private void ToggleMainWindow()
+    {
+        _mainWindow.IsOpen = !_mainWindow.IsOpen;
+        if (_mainWindow.IsOpen)
+            _indexService.RefreshLivePenumbraStatesAndConflicts();
+    }
+
+    private void OpenSettingsWindow() => _settingsWindow.IsOpen = true;
+
+    /// <summary>保留原独立插件的 /pdp 命令语义：on/off/compact 直接生效，其余参数打开并切到自动提权页。</summary>
+    private void OnDynamicPriorityCommand(string command, string args)
+    {
+        var trimmed = args.Trim();
+        if (string.Equals(trimmed, "on", StringComparison.OrdinalIgnoreCase))
+        {
+            _config.DynamicPriority.Enabled = true;
+            SaveConfig();
+            _chatGui.Print("[动态排序] 已开启自动动态优先级排序。");
+            return;
+        }
+
+        if (string.Equals(trimmed, "off", StringComparison.OrdinalIgnoreCase))
+        {
+            _config.DynamicPriority.Enabled = false;
+            SaveConfig();
+            _chatGui.Print("[动态排序] 已暂停自动动态优先级排序。");
+            return;
+        }
+
+        if (string.Equals(trimmed, "compact", StringComparison.OrdinalIgnoreCase))
+        {
+            var count = _dynamicPriorityService.CompactCurrentCollectionPriorities();
+            _chatGui.Print($"[动态排序] 已压缩重排当前集合的动态优先级（调整了 {count} 个 Mod）。");
+            return;
+        }
+
+        _settingsWindow.OpenToTab(2);
+    }
+
+    private void SaveConfig()
+    {
+        _pi.SavePluginConfig(_config);
+    }
+
+    /// <summary>设置窗口「恢复默认窗口位置与大小」按钮的回调：转交主窗口处理（此时主窗口早已构造完成）。</summary>
+    private void ResetMainWindowGeometryFromSettings()
+    {
+        _mainWindow.ResetWindowGeometryToDefault();
+    }
+
+    public void Dispose()
+    {
+        // 先把主窗口尚未到防抖时间的拖拽/缩放立即落盘（此后窗口不再绘制，不会再有机会保存）。
+        _mainWindow.FlushWindowGeometryOnUnload();
+
+        _commands.RemoveHandler(CmdMain);
+        _commands.RemoveHandler(CmdShort);
+        _commands.RemoveHandler(CmdDynamicPriority);
+        _framework.Update -= OnFrameworkUpdate;
+        _pi.UiBuilder.Draw -= _windowSystem.Draw;
+        _pi.UiBuilder.OpenMainUi -= ToggleMainWindow;
+        _pi.UiBuilder.OpenConfigUi -= OpenSettingsWindow;
+
+        _windowSystem.RemoveAllWindows();
+        foreach (var m in _featureModules)
+            m.Dispose();
+
+        // 先停掉自动提权：取消框架 Update 与全部 Penumbra IPC 订阅，再释放它依赖的试穿/整套服务。
+        _dynamicPriorityService.Dispose();
+        _inbox.Dispose();
+        _wardrobe.Dispose();
+        _presetService.Dispose();
+        _simpleHeels.Dispose();
+        _customizePlus.Dispose();
+        _autoCapture.Dispose();
+        _gearsetSwitcher.Dispose();
+        _previewCache.Dispose();
+        _indexService.Dispose();
+        _appearance.Dispose();
+        _modSource.Dispose();
+    }
+}
