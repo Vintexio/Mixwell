@@ -131,6 +131,9 @@ public class ModPreset
     /// <summary>切换套装时是否连同武器一起应用。</summary>
     public bool IncludeWeapon { get; set; } = false;
 
+    /// <summary>是否从 Glamourer 设计导入（仅增量启用/提权匹配 Mod 并只应用设计中勾选 Apply 的部位，不批量关闭身上其他 Mod）。</summary>
+    public bool IsGlamourerImport { get; set; }
+
     /// <summary>保存套装时 SimpleHeels 的当前高跟高度（米）；旧预设为空，保持原规则。</summary>
     public float? HeelOffset { get; set; }
 

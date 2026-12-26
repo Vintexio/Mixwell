@@ -389,9 +389,14 @@ public sealed class PresetService : IDisposable
             return false;
         }
 
+        // Glamourer 导入的预设（含旧版已导入但未标记 IsGlamourerImport 的空 CollectionName 设计）
+        // 绝不作为完整 Penumbra 快照去关闭用户其他 Mod，而是按当前设计中勾选 Apply 的部位动态反查匹配并增量提权启用。
+        bool isGlamourerImport = preset.IsGlamourerImport
+            || (string.IsNullOrWhiteSpace(preset.CollectionName) && _appearance.IsGlamourerDesignBase64(preset.GlamourerStateBase64));
+
         var targets = new List<PresetModState>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (preset.EnabledMods != null)
+        if (!isGlamourerImport && preset.EnabledMods != null)
         {
             foreach (var item in preset.EnabledMods)
             {
@@ -408,8 +413,7 @@ public sealed class PresetService : IDisposable
             }
         }
 
-        // Glamourer 导入的预设往往 EnabledMods 为空：自动从当前 Mod 库反查匹配的服装/发型 Mod 并默认提权启用！
-        bool hasExplicitSnapshot = targets.Count > 0;
+        bool hasExplicitSnapshot = !isGlamourerImport && targets.Count > 0;
         if (!hasExplicitSnapshot)
         {
             var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId);

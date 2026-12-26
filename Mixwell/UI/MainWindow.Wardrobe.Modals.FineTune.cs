@@ -799,9 +799,9 @@ public sealed partial class MainWindow
             Id = Guid.NewGuid().ToString("N"),
             Name = displayName,
             GlamourerStateBase64 = b64,
+            IsGlamourerImport = true,
             CreatedAtUtc = DateTime.UtcNow,
         };
-        _presetService.PopulateEnabledModsFromGlamourerDesign(preset);
         _config.Presets.Add(preset);
         _saveConfig();
         return true;

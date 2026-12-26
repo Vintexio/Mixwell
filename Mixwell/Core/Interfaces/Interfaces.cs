@@ -102,6 +102,8 @@ public interface IAppearanceAdapter : IDisposable
     string? GetGlamourerDesignBase64(Guid designId);
     /// <summary>从 Glamourer 设计/状态 Base64 中提取穿戴的装备 ItemId、发型 ID 与种族码。</summary>
     bool TryExtractDesignRequirements(string? stateBase64, out HashSet<ulong> itemIds, out int hairId, out string raceCode);
+    /// <summary>判断 Base64 快照是否为 Glamourer 设计文件（含 Identifier/FileVersion 与各部位 Apply 开关）。</summary>
+    bool IsGlamourerDesignBase64(string? stateBase64);
 }
 
 /// <summary>

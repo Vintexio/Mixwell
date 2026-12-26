@@ -303,64 +303,105 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
     private static JProperty? FindProp(JObject? obj, string name)
         => obj?.Properties().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>判断解码后的 JSON 是否为 Glamourer 设计快照（含 Identifier/FileVersion，各部位带 Apply 开关），而非实时角色状态。</summary>
+    public static bool IsGlamourerDesignJson(JObject? state)
+        => state != null && FindProp(state, "Identifier") != null && FindProp(state, "FileVersion") != null;
+
+    public bool IsGlamourerDesignBase64(string? stateBase64)
+        => TryDecodeStateBase64(stateBase64, out var state) && IsGlamourerDesignJson(state);
+
+    /// <summary>Glamourer 设计中仅 Apply=true 的部位才生效；实时角色状态默认全部生效。</summary>
+    public static bool ShouldApplyDesignField(JObject? obj, bool isDesign)
+    {
+        if (obj == null) return false;
+        if (!isDesign) return true;
+        return FindProp(obj, "Apply")?.Value is JValue v && v.Type == JTokenType.Boolean && v.Value<bool>();
+    }
+
     /// <summary>
-    /// 应用 Glamourer 外观快照。includeWeapon=false 时，把快照中的 MainHand/OffHand 替换为目标角色当前手里的武器，
-    /// 从而只应用非武器部位，避免切换套装时武器闪烁；若无法读取目标当前状态，则从快照中剔除武器槽再应用。
-    /// 解码失败时安全回退到完整 ApplyState(base64)。
+    /// 将 Glamourer 设计中未勾选 Apply 的部位（以及 includeWeapon=false 时的武器槽）回填为当前角色状态，
+    /// 避免“只勾了发型的设计”在 ApplyState 时把身上原有衣服、捏脸、种族一起覆盖掉。
+    /// </summary>
+    public static void FilterGlamourerDesignFields(JObject incoming, JObject? currentState, bool includeWeapon)
+    {
+        bool isDesign = IsGlamourerDesignJson(incoming);
+        void SyncSection(string sectionName, bool checkWeaponSlots)
+        {
+            if (FindProp(incoming, sectionName)?.Value is not JObject inSec) return;
+            var curSec = FindProp(currentState, sectionName)?.Value as JObject;
+            foreach (var prop in inSec.Properties().ToList())
+            {
+                bool isWeapon = checkWeaponSlots && WeaponSlotKeys.Any(w => w.Equals(prop.Name, StringComparison.OrdinalIgnoreCase));
+                bool keepIncoming = (!isWeapon || includeWeapon)
+                    && (prop.Value is JObject slotObj ? ShouldApplyDesignField(slotObj, isDesign) : !isDesign);
+                if (keepIncoming) continue;
+
+                var curProp = FindProp(curSec, prop.Name);
+                if (curProp != null) prop.Value = curProp.Value.DeepClone();
+                else prop.Remove();
+            }
+        }
+
+        if (isDesign)
+        {
+            SyncSection("Equipment", checkWeaponSlots: true);
+            SyncSection("Customize", checkWeaponSlots: false);
+            SyncSection("Bonus", checkWeaponSlots: false);
+        }
+        else if (!includeWeapon && FindProp(incoming, "Equipment")?.Value is JObject incomingEquip)
+        {
+            var currentEquip = FindProp(currentState, "Equipment")?.Value as JObject;
+            foreach (var slotName in WeaponSlotKeys)
+            {
+                var incomingProp = FindProp(incomingEquip, slotName);
+                var currentProp = FindProp(currentEquip, slotName);
+                if (currentProp != null)
+                {
+                    var cloned = currentProp.Value.DeepClone();
+                    if (incomingProp != null) incomingProp.Value = cloned;
+                    else incomingEquip[slotName] = cloned;
+                }
+                else
+                {
+                    incomingProp?.Remove();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 应用 Glamourer 外观快照。includeWeapon=false 时保留当前手里武器；若快照是 Glamourer 设计，
+    /// 还会按各部位 Apply 开关过滤，只应用设计里真正勾选的部位（如仅发型），保留身上原有穿搭。
     /// </summary>
     public bool ApplyPlayerStateBase64Partial(string stateBase64, bool includeWeapon, int objectIndex = 0)
     {
-        if (includeWeapon)
+        if (includeWeapon && !IsGlamourerDesignBase64(stateBase64))
             return ApplyPlayerStateBase64(stateBase64, objectIndex);
 
         try
         {
-            if (!TryDecodeStateBase64(stateBase64, out var incoming))
+            if (!TryDecodeStateBase64(stateBase64, out var incoming) || incoming == null)
             {
                 _log.Debug("[Mixwell] StateBase64 解码失败，回退完整 ApplyState。");
                 return _applyState.Invoke(stateBase64, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization) == GlamourerApiEc.Success;
             }
 
-            if (incoming["Equipment"] is JObject incomingEquip)
+            JObject? currentState = null;
+            try
             {
-                JObject? currentEquip = null;
-                try
-                {
-                    var (curEc, curState) = _getState.Invoke(objectIndex, LockKey);
-                    if (curEc == GlamourerApiEc.Success && curState != null)
-                        currentEquip = curState["Equipment"] as JObject;
-                }
-                catch (Exception ex)
-                {
-                    _log.Debug($"[Mixwell] 读取目标当前装备失败，将直接剔除快照武器槽：{ex.Message}");
-                }
-
-                foreach (var slotName in WeaponSlotKeys)
-                {
-                    var incomingProp = FindProp(incomingEquip, slotName);
-                    var currentProp = FindProp(currentEquip, slotName);
-                    if (currentProp != null)
-                    {
-                        var cloned = currentProp.Value.DeepClone();
-                        if (incomingProp != null) incomingProp.Value = cloned;
-                        else incomingEquip[slotName] = cloned;
-                    }
-                    else if (currentEquip != null)
-                    {
-                        // 目标当前该槽为空（例如没装备副手）：移除快照里的武器，保持目标现状
-                        incomingProp?.Remove();
-                    }
-                    else
-                    {
-                        // 读不到当前状态：剔除武器槽，保证不动目标武器
-                        incomingProp?.Remove();
-                    }
-                }
+                var (curEc, curState) = _getState.Invoke(objectIndex, LockKey);
+                if (curEc == GlamourerApiEc.Success) currentState = curState;
             }
+            catch (Exception ex)
+            {
+                _log.Debug($"[Mixwell] 读取目标当前状态失败，将剔除未启用槽位：{ex.Message}");
+            }
+
+            FilterGlamourerDesignFields(incoming, currentState, includeWeapon);
 
             var ec = _applyState.Invoke(incoming, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization);
             if (ec != GlamourerApiEc.Success)
-                _log.Warning($"[Mixwell] Glamourer 局部应用（includeWeapon=false）返回 {ec}");
+                _log.Warning($"[Mixwell] Glamourer 局部应用（includeWeapon={includeWeapon}）返回 {ec}");
             return ec == GlamourerApiEc.Success;
         }
         catch (Exception ex)
@@ -1028,11 +1069,14 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
         if (!TryDecodeStateBase64(stateBase64, out var state) || state == null)
             return false;
 
+        bool isDesign = IsGlamourerDesignJson(state);
+
         if (FindProp(state, "Equipment")?.Value is JObject equip)
         {
             foreach (var prop in equip.Properties())
             {
                 if (prop.Value is not JObject slotObj) continue;
+                if (!ShouldApplyDesignField(slotObj, isDesign)) continue;
                 var idToken = FindProp(slotObj, "ItemId")?.Value;
                 if (idToken is JObject nested && FindProp(nested, "Value")?.Value is { } valTok)
                     idToken = valTok;
@@ -1049,9 +1093,10 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
         if (FindProp(state, "Customize")?.Value is JObject customize)
         {
             var hairToken = FindProp(customize, "HairStyle")?.Value;
-            if (hairToken is JObject hObj && FindProp(hObj, "Value")?.Value is { } hVal)
+            bool hairApplies = hairToken is JObject hObj ? ShouldApplyDesignField(hObj, isDesign) : !isDesign;
+            if (hairApplies && hairToken is JObject hObjVal && FindProp(hObjVal, "Value")?.Value is { } hVal)
                 hairToken = hVal;
-            if (hairToken != null)
+            if (hairApplies && hairToken != null)
             {
                 if (hairToken.Type == JTokenType.Integer) hairId = hairToken.Value<int>();
                 else int.TryParse(hairToken.ToString(), out hairId);
