@@ -327,7 +327,7 @@ public sealed class AutoCaptureService : IDisposable
         string raceCode = string.Empty;
         if (scope == WardrobeApplyScope.Hair)
         {
-            try { raceCode = RaceCatalog.NormalizeRaceCode(RaceCatalog.GetCurrentRaceCode(_objectTable)); }
+            try { raceCode = RaceCatalog.NormalizeRaceCode(RaceCatalog.GetCurrentRaceCode(_appearance, _objectTable)); }
             catch { raceCode = string.Empty; }
         }
 

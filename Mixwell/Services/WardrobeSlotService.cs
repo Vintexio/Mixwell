@@ -202,7 +202,7 @@ public sealed class WardrobeSlotService : IDisposable
         var normalizedRace = string.IsNullOrWhiteSpace(preferredRaceCode) ? null : RaceCatalog.NormalizeRaceCode(preferredRaceCode);
         if (string.IsNullOrWhiteSpace(normalizedRace))
         {
-            try { normalizedRace = RaceCatalog.GetCurrentRaceCode(_objectTable); } catch { normalizedRace = null; }
+            try { normalizedRace = RaceCatalog.GetCurrentRaceCode(_appearance, _objectTable); } catch { normalizedRace = null; }
             if (!string.IsNullOrWhiteSpace(normalizedRace)) normalizedRace = RaceCatalog.NormalizeRaceCode(normalizedRace);
         }
 
@@ -1510,15 +1510,23 @@ public sealed class WardrobeSlotService : IDisposable
         var customize = _appearance.CaptureCustomizeJson(0);
         if (string.IsNullOrWhiteSpace(customize)) { feedback = "没能读取当前角色的 Customize，请确认已登录角色。"; return null; }
 
-        var raceCode = RaceCatalog.GetCurrentRaceCode(_objectTable);
+        string raceCode;
         string raceName;
-        if (string.IsNullOrWhiteSpace(raceCode) || raceCode == RaceCatalog.UnknownRaceName || !RaceCatalog.TryGetRaceName(raceCode, out raceName))
+        if (RaceCatalog.TryGetRaceCodeFromCustomizeJson(customize, out var parsed) && RaceCatalog.TryGetRaceName(parsed, out raceName))
         {
-            if (!RaceCatalog.TryGetRaceCodeFromCustomizeJson(customize, out var parsed) || !RaceCatalog.TryGetRaceName(parsed, out raceName))
-            { raceCode = string.Empty; raceName = RaceCatalog.UnknownRaceName; }
-            else raceCode = RaceCatalog.NormalizeRaceCode(parsed);
+            raceCode = RaceCatalog.NormalizeRaceCode(parsed);
         }
-        else raceCode = RaceCatalog.NormalizeRaceCode(raceCode);
+        else
+        {
+            var fallbackCode = RaceCatalog.GetCurrentRaceCode(_objectTable);
+            if (!string.IsNullOrWhiteSpace(fallbackCode) && fallbackCode != RaceCatalog.UnknownRaceName && RaceCatalog.TryGetRaceName(fallbackCode, out raceName))
+                raceCode = RaceCatalog.NormalizeRaceCode(fallbackCode);
+            else
+            {
+                raceCode = string.Empty;
+                raceName = RaceCatalog.UnknownRaceName;
+            }
+        }
 
         var card = new CharacterCard
         {

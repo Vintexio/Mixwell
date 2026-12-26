@@ -140,6 +140,9 @@ public sealed partial class MainWindow
         _config.Presets ??= new List<ModPreset>();
     }
 
+    private DateTime _lastGlaRacePollUtc = DateTime.MinValue;
+    private string _cachedGlaRaceCode = string.Empty;
+
     private void RefreshWardrobeContext()
     {
         var jobs = _indexService.Jobs;
@@ -152,8 +155,17 @@ public sealed partial class MainWindow
         _wardrobeCurrentJobAbbr = jobs?.GetAbbreviation(jobId) ?? string.Empty;
         _wardrobeCurrentRole = jobs?.GetRoleGroup(jobId) ?? string.Empty;
 
-        string liveRace = string.Empty;
-        try { liveRace = RaceCatalog.GetCurrentRaceCode(_objectTable); } catch { liveRace = string.Empty; }
+        var nowUtc = DateTime.UtcNow;
+        if ((nowUtc - _lastGlaRacePollUtc).TotalMilliseconds >= 500)
+        {
+            _lastGlaRacePollUtc = nowUtc;
+            _cachedGlaRaceCode = RaceCatalog.GetCurrentRaceCode(_appearance, _objectTable);
+        }
+        string liveRace = _cachedGlaRaceCode;
+        if (string.IsNullOrWhiteSpace(liveRace))
+        {
+            try { liveRace = RaceCatalog.GetCurrentRaceCode(_objectTable); } catch { liveRace = string.Empty; }
+        }
         if (_wardrobeRaceOverride.Length > 0 && liveRace.Length > 0
             && string.Equals(RaceCatalog.NormalizeRaceCode(liveRace), RaceCatalog.NormalizeRaceCode(_wardrobeRaceOverride), StringComparison.OrdinalIgnoreCase))
             _wardrobeRaceOverride = string.Empty;
@@ -2140,6 +2152,8 @@ public sealed partial class MainWindow
             Vector2 p = new(origin.X + c * (cardW + gap), origin.Y + r * (cardH + gap));
             string previewKey = mod.DirectoryName;
             var images = new List<string>(_previewCache.GetPreviewPathsForScope(previewKey, scopeTag));
+            if (images.Count == 0 && mod.DiscoveredEmbeddedImages is { Count: > 0 })
+                _previewCache.EnsureEmbeddedThumbnailsAsync(previewKey, mod.DiscoveredEmbeddedImages);
             bool worn = _wardrobe.ActiveTemporaryMods.TryGetValue(scope, out var curDir) && string.Equals(curDir, previewKey, StringComparison.OrdinalIgnoreCase);
             bool isRandomPick = _wardrobeRandomPick.Length > 0 && string.Equals(_wardrobeRandomPick, previewKey, StringComparison.OrdinalIgnoreCase);
 

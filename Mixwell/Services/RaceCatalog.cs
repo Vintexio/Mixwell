@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using Dalamud.Plugin.Services;
+using ModAtlas.Core.Interfaces;
 using Newtonsoft.Json.Linq;
 
 namespace ModAtlas.Services;
@@ -132,6 +133,25 @@ public static class RaceCatalog
 
         int ordinal = (pairIndex - 1) * 2 + (gender == 1 ? 2 : 1);
         return $"c{ordinal:00}01";
+    }
+
+    /// <summary>优先从 Glamourer 当前状态（gla 绑定的外观/种族）读取 cXXXX 种族性别码；Glamourer 不可用时再回退 ObjectTable。</summary>
+    public static string GetCurrentRaceCode(IAppearanceAdapter? appearance, IObjectTable? objectTable)
+    {
+        try
+        {
+            if (appearance != null && appearance.IsAvailable)
+            {
+                var customizeJson = appearance.CaptureCustomizeJson(0);
+                if (TryGetRaceCodeFromCustomizeJson(customizeJson, out var glaCode) && !string.IsNullOrWhiteSpace(glaCode))
+                    return glaCode;
+            }
+        }
+        catch
+        {
+            // Glamourer 读取失败时回退 ObjectTable
+        }
+        return GetCurrentRaceCode(objectTable);
     }
 
     /// <summary>从 ObjectTable 的当前玩家 Customize 字节读取 cXXXX 种族性别码；未登录返回空串。</summary>

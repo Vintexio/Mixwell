@@ -544,6 +544,32 @@ public sealed class ModIndexService : IDisposable
                     ExtractGroupFromJson(file, replacedPaths, entry.OptionGroups);
                 }
             }
+
+            // 兼容 Penumbra Mod 把预览图放在 images / preview / 选项子文件夹的情况（扫描 1 层子目录，最多补齐到 6 张）
+            if (entry.DiscoveredEmbeddedImages.Count < 3)
+            {
+                foreach (var subDir in Directory.EnumerateDirectories(dirPath))
+                {
+                    if (entry.DiscoveredEmbeddedImages.Count >= 6) break;
+                    var subName = Path.GetFileName(subDir);
+                    if (subName.StartsWith(".", StringComparison.Ordinal)) continue;
+                    try
+                    {
+                        foreach (var subFile in Directory.EnumerateFiles(subDir, "*", SearchOption.TopDirectoryOnly))
+                        {
+                            if (ImageExtensions.Contains(Path.GetExtension(subFile)))
+                            {
+                                entry.DiscoveredEmbeddedImages.Add(subFile);
+                                if (entry.DiscoveredEmbeddedImages.Count >= 6) break;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // 忽略单个子目录权限错误
+                    }
+                }
+            }
         }
         catch
         {
