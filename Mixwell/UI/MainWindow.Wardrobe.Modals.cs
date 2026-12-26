@@ -41,8 +41,8 @@ public sealed partial class MainWindow
             "「高跟」支持三级自动调高跟与手动滑条。它会按鞋子记住高度，并随搭配一起保存。"),
         ("角色卡 & 身材联动",
             "在「角色卡」里保存、切换 OC 外观，并联动 Customize+ 体型预设。右键角色卡还能应用到他人或宠物。"),
-        ("批量连拍 & 收件箱",
-            "点「连拍本类」，自动换装、拔刀并隐藏界面来生成封面。顶栏的收件箱可监控下载目录，一键导入新 Mod。"),
+        ("收件箱",
+            "顶栏的收件箱可监控下载目录，一键导入并解压新 Mod。"),
         ("自动提权（/pdp）& 外观",
             "输入 /pdp 可让 Mixwell 自动排 Penumbra 优先级，防止 Mod 冲突。点「外观」可换 3 套皮肤，还能调透明度和卡片大小。"),
     };
@@ -1630,8 +1630,6 @@ public sealed partial class MainWindow
             0 when !WardrobeModCategories.Contains(_wardrobeCategory) => "上衣",
             1 => "我的搭配",
             4 => "角色卡",
-            // step 5：连拍依赖部位分类的 ApplyScope；非连拍分类切到「上衣」。
-            5 when !ScopeForCategory(_wardrobeCategory).HasValue => "上衣",
             _ => null,
         };
         if (targetCategory != null && _wardrobeCategory != targetCategory)

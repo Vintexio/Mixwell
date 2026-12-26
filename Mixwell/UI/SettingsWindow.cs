@@ -17,19 +17,6 @@ namespace ModAtlas.UI;
 /// </summary>
 public sealed class SettingsWindow : Window
 {
-    private static readonly (string Label, WardrobeApplyScope Scope)[] BatchCaptureScopes =
-    {
-        ("套装", WardrobeApplyScope.OutfitSet),
-        ("头部", WardrobeApplyScope.Head),
-        ("上衣", WardrobeApplyScope.Body),
-        ("手部", WardrobeApplyScope.Hands),
-        ("下装", WardrobeApplyScope.Legs),
-        ("脚部", WardrobeApplyScope.Feet),
-        ("饰品", WardrobeApplyScope.Accessories),
-        ("发型", WardrobeApplyScope.Hair),
-        ("武器", WardrobeApplyScope.Weapon),
-    };
-
     private readonly Configuration _config;
     private readonly ModIndexService _indexService;
     private readonly InboxWatcherService _inbox;
@@ -37,7 +24,6 @@ public sealed class SettingsWindow : Window
     private readonly SelfTestService _selfTest;
     private readonly Action _saveConfig;
     private readonly IModSourceAdapter? _modSource;
-    private readonly AutoCaptureService? _autoCapture;
     private readonly PresetService? _presetService;
     private readonly DynamicPriorityModule? _dynamicPriorityModule;
 
@@ -55,8 +41,6 @@ public sealed class SettingsWindow : Window
     private Guid _currentCollectionId = Guid.Empty;
     private string _currentCollectionName = string.Empty;
     private DateTime _collectionCacheUtc = DateTime.MinValue;
-    private int _batchScopeIdx;
-    private string _batchFeedback = string.Empty;
 
     public SettingsWindow(
         Configuration config,
@@ -79,7 +63,7 @@ public sealed class SettingsWindow : Window
         _selfTest = selfTest;
         _saveConfig = saveConfig;
         _modSource = modSource;
-        _autoCapture = autoCapture;
+        _ = autoCapture;
         _presetService = presetService;
         _dynamicPriorityModule = dynamicPriorityModule;
         _onResetWindowGeometry = onResetWindowGeometry;
@@ -347,58 +331,6 @@ public sealed class SettingsWindow : Window
     // ===================== Tab 4：图库与维护 =====================
     private void DrawMaintenanceTab()
     {
-        DrawSectionTitle("批量补拍封面");
-        if (_autoCapture != null)
-        {
-            bool running = _autoCapture.IsRunning;
-            ImGui.SetNextItemWidth(160f);
-            if (ImGui.BeginCombo("分类##SetBatchScope", BatchCaptureScopes[_batchScopeIdx].Label))
-            {
-                for (int i = 0; i < BatchCaptureScopes.Length; i++)
-                {
-                    bool sel = i == _batchScopeIdx;
-                    if (ImGui.Selectable(BatchCaptureScopes[i].Label + "##BatchScope_" + i, sel))
-                        _batchScopeIdx = i;
-                    if (sel) ImGui.SetItemDefaultFocus();
-                }
-                ImGui.EndCombo();
-            }
-            ImGui.SameLine(0f, 8f);
-            using (UiTheme.PushButton(running ? ButtonKind.Danger : ButtonKind.Primary))
-            {
-                if (ImGui.Button(running ? "暂停连拍##SetBatchStop" : "开始连拍缺图 Mod##SetBatchStart", new Vector2(156f, 0f)))
-                {
-                    if (running)
-                    {
-                        _autoCapture.RequestPause();
-                        _batchFeedback = "正在暂停连拍并还原外观…";
-                    }
-                    else
-                    {
-                        var (label, scope) = BatchCaptureScopes[_batchScopeIdx];
-                        var mods = FilterModsForBatchScope(label);
-                        int pending = _autoCapture.CountPendingBatch(mods, scope);
-                        if (pending == 0)
-                        {
-                            _batchFeedback = $"「{label}」分类下没有需要补封面的 Mod。";
-                        }
-                        else
-                        {
-                            if (_presetService?.HasActiveOutfit == true) _presetService.ReleaseForModTryOn();
-                            bool ok = _autoCapture.StartBatch(mods, out string fb, scope);
-                            _batchFeedback = fb;
-                            if (ok) IsOpen = false;
-                        }
-                    }
-                }
-            }
-            if (!string.IsNullOrEmpty(_batchFeedback))
-                ImGui.TextColored(UiTheme.TextMuted, _batchFeedback);
-            else
-                ImGui.TextDisabled("仅补拍所选分类下缺封面的 Mod，不覆盖已有全身封面；拍图期间主界面顶部会显示暂停入口。");
-        }
-
-        ImGui.Dummy(new Vector2(0f, 6f));
         DrawSectionTitle("存储与索引");
         ImGui.TextDisabled("Mod 库路径（未连接 Penumbra IPC 时的回退路径）");
         string modRoot = _config.ModRootPath;
@@ -528,19 +460,6 @@ public sealed class SettingsWindow : Window
                 _inbox.RestartWatchers();
             }
         }
-    }
-
-    private List<ModEntry> FilterModsForBatchScope(string category)
-    {
-        var all = _indexService.GetSnapshot() ?? Array.Empty<ModEntry>();
-        var list = new List<ModEntry>();
-        foreach (var m in all)
-        {
-            if (m == null || string.IsNullOrWhiteSpace(m.DirectoryName)) continue;
-            if (m.Categories != null && m.Categories.Any(c => string.Equals(c, category, StringComparison.OrdinalIgnoreCase)))
-                list.Add(m);
-        }
-        return list;
     }
 
     private void DrawFooterSelfTest()

@@ -396,64 +396,24 @@ public sealed partial class MainWindow
         {
             if (ImGui.Button("设置##WardrobeSettingsBtn", new Vector2(wSettings, btnH))) _openSettings();
         }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("打开 Mixwell 设置：外观皮肤 / 自动换装 / Penumbra 集合 / 自动提权 / 批量拍图");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("打开 Mixwell 设置：外观皮肤 / 自动换装 / Penumbra 集合 / 自动提权");
         ImGui.PopStyleVar();
     }
 
     // ===================== 常用快捷工具行 =====================
-    // 真实可点的入口：兼容当前体型 / 连拍本类 / ✦ 精调 / 👠 高跟 / 外观 / 新手引导。
-    // 同时它们也是 7 步聚光灯引导需要高亮的真实控件；目标矩形在各自控件绘制之后立刻记录。
+    // 真实可点的入口：兼容当前体型 / ✦ 精调 / 👠 高跟 / 外观 / 新手引导。
+    // 同时它们也是聚光灯引导需要高亮的真实控件；目标矩形在各自控件绘制之后立刻记录。
     private void DrawWardrobeQuickTools()
     {
         const float btnH = 26f;
         const float gap = 6f;
-        var batchScope = ScopeForCategory(_wardrobeCategory);
         bool isModGallery = _wardrobeCategory != "我的搭配" && _wardrobeCategory != "角色卡";
-        if (isModGallery || batchScope.HasValue)
+        if (isModGallery)
         {
-            bool rowHasItem = false;
-            if (isModGallery)
-            {
-                ImGui.Checkbox("兼容当前体型##WardrobeBodyCompat", ref _wardrobeBodyCompatOnly);
-                RememberGuideTarget(0);
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("只显示兼容当前角色体型系的 Mod，避开跨系接缝裂缝。");
-                rowHasItem = true;
-            }
-            if (batchScope.HasValue)
-            {
-                if (rowHasItem) ImGui.SameLine(0f, 10f);
-                bool running = _autoCapture.IsRunning;
-                string batchLabel = running ? "暂停连拍" : "连拍本类";
-                float w = ImGui.CalcTextSize(batchLabel).X + 24f;
-                using (UiTheme.PushPillButton(running ? ButtonKind.Danger : ButtonKind.Primary))
-                {
-                    if (ImGui.Button(batchLabel + "##WardrobeBatchCategory", new Vector2(w, btnH)))
-                    {
-                        if (_autoCapture.IsRunning)
-                        {
-                            _autoCapture.RequestPause();
-                            SetToast("正在暂停连拍并还原外观…");
-                        }
-                        else
-                        {
-                            int pending = _autoCapture.CountPendingBatch(GetFilteredMods(_wardrobeCategory), batchScope.Value);
-                            if (pending == 0) SetToast("当前分类下没有需要补封面的 Mod。");
-                            else
-                            {
-                                if (_presetService.HasActiveOutfit) _presetService.ReleaseForModTryOn();
-                                bool ok = _autoCapture.StartBatch(GetFilteredMods(_wardrobeCategory), out string fb, batchScope.Value);
-                                SetToast(fb, !ok);
-                            }
-                        }
-                    }
-                    RememberGuideTarget(5);
-                }
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(running
-                        ? "暂停当前连拍：还原外观 / HUD / 初始职业（已拍好的封面会保留）。"
-                        : $"按当前分类「{_wardrobeCategory}」连拍：自动换装、拔刀并隐藏界面，只补拍缺封面的 Mod。");
-            }
+            ImGui.Checkbox("兼容当前体型##WardrobeBodyCompat", ref _wardrobeBodyCompatOnly);
+            RememberGuideTarget(0);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("只显示兼容当前角色体型系的 Mod，避开跨系接缝裂缝。");
             ImGui.Dummy(new Vector2(1f, 1f));
         }
 
@@ -1281,11 +1241,6 @@ public sealed partial class MainWindow
     private void DrawWardrobeSearchRow()
     {
         float availW = ImGui.GetContentRegionAvail().X;
-        var batchScope = ScopeForCategory(_wardrobeCategory);
-        string batchLabel = _autoCapture.IsRunning ? "暂停拍图" : "连拍本类";
-        float batchBtnW = 0f;
-        if (batchScope.HasValue)
-            batchBtnW = ImGui.CalcTextSize(batchLabel).X + ImGui.GetStyle().FramePadding.X * 2f + 10f;
         bool isModGallery = _wardrobeCategory != "我的搭配" && _wardrobeCategory != "角色卡";
         bool showSort = _wardrobeCategory != "角色卡";
         const string compatLabel = "兼容当前体型##WardrobeBodyCompat";
@@ -1299,22 +1254,15 @@ public sealed partial class MainWindow
         float compatW = isModGallery ? ImGui.CalcTextSize("兼容当前体型").X + ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X : 0f;
         // 同一行里跟在别的控件后面的按钮，需要额外占一个 ItemSpacing。
         float clearReserveW = clearBtnW > 0f ? clearBtnW + itemSpacing : 0f;
-        float batchReserveW = batchScope.HasValue ? batchBtnW + itemSpacing : 0f;
         float sortReserveW = showSort ? sortBtnW + itemSpacing : 0f;
         float compatReserveW = compatW > 0f ? compatW + itemSpacing : 0f;
 
         // 搜索框与排序开关始终留在第一行；竖版空间不够时优先把「兼容当前体型」折行，
-        // 仍不够再让连拍 / 清除依次折到下一行并紧凑并排，避免按钮挤出侧栏。
+        // 仍不够再让清除依次折到下一行并紧凑并排，避免按钮挤出侧栏。
         float minSearchW = MathF.Min(70f, MathF.Max(1f, availW - sortReserveW));
         float rowReservedW = sortReserveW;
         bool wrapClear = clearReserveW > 0f && availW < minSearchW + rowReservedW + clearReserveW;
         if (clearReserveW > 0f && !wrapClear) rowReservedW += clearReserveW;
-        bool wrapBatch = false;
-        if (batchReserveW > 0f)
-        {
-            if (availW >= minSearchW + rowReservedW + batchReserveW) rowReservedW += batchReserveW;
-            else wrapBatch = true;
-        }
         bool wrapCompat = compatReserveW > 0f && availW < minSearchW + rowReservedW + compatReserveW;
         if (compatReserveW > 0f && !wrapCompat) rowReservedW += compatReserveW;
 
@@ -1328,40 +1276,6 @@ public sealed partial class MainWindow
                 if (ImGui.Button("清除##WardrobeSearchClear")) _wardrobeSearch = string.Empty;
             }
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("清除搜索关键词");
-        }
-
-        void DrawBatchButton(WardrobeApplyScope scope)
-        {
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(batchBtnW >= 92f ? 8f : 4f, ImGui.GetStyle().FramePadding.Y));
-            using (UiTheme.PushButton(_autoCapture.IsRunning ? ButtonKind.Danger : ButtonKind.Primary))
-            {
-                if (ImGui.Button(batchLabel + "##WardrobeBatchCategory", new Vector2(batchBtnW, 0f)))
-                {
-                    if (_autoCapture.IsRunning)
-                    {
-                        _autoCapture.RequestPause();
-                        SetToast("正在暂停连拍并还原外观…");
-                    }
-                    else
-                    {
-                        int pending = _autoCapture.CountPendingBatch(GetFilteredMods(_wardrobeCategory), scope);
-                        if (pending == 0) SetToast("当前分类下没有需要补封面的 Mod。");
-                        else
-                        {
-                            if (_presetService.HasActiveOutfit) _presetService.ReleaseForModTryOn();
-                            bool ok = _autoCapture.StartBatch(GetFilteredMods(_wardrobeCategory), out string fb, scope);
-                            SetToast(fb, !ok);
-                        }
-                    }
-                }
-            }
-            ImGui.PopStyleVar();
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(_autoCapture.IsRunning
-                    ? "暂停当前连拍：还原外观 / HUD / 初始职业（已拍好的封面会保留）。"
-                    : $"按当前分类「{_wardrobeCategory}」连拍：只补拍缺封面的 Mod，封面带对应部位标签（不覆盖全身封面）。"
-                      + (_wardrobeCategory == "发型" ? "仅拍当前种族可戴的发型。" : string.Empty)
-                      + (_wardrobeCategory == "武器" ? "按职业分组、自动切职业并拔刀抓拍，结束后切回初始职业。" : string.Empty));
         }
 
         void DrawCompatCheckbox()
@@ -1390,11 +1304,6 @@ public sealed partial class MainWindow
         {
             ImGui.SameLine();
             DrawSearchClear();
-        }
-        if (batchScope.HasValue && !wrapBatch)
-        {
-            ImGui.SameLine();
-            DrawBatchButton(batchScope.Value);
         }
         if (showSort)
         {
@@ -1435,7 +1344,7 @@ public sealed partial class MainWindow
             DrawCompatCheckbox();
         }
 
-        if (wrapClear || wrapBatch || wrapCompat)
+        if (wrapClear || wrapCompat)
         {
             ImGui.NewLine();
             float usedW = 0f;
@@ -1460,11 +1369,6 @@ public sealed partial class MainWindow
             {
                 PlaceWrapped(clearBtnW);
                 DrawSearchClear();
-            }
-            if (batchScope.HasValue && wrapBatch)
-            {
-                PlaceWrapped(batchBtnW);
-                DrawBatchButton(batchScope.Value);
             }
             if (isModGallery && wrapCompat)
             {

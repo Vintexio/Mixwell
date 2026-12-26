@@ -154,6 +154,8 @@ public sealed class Plugin : IDalamudPlugin
         _pi.UiBuilder.Draw += _windowSystem.Draw;
         _pi.UiBuilder.OpenMainUi += ToggleMainWindow;
         _pi.UiBuilder.OpenConfigUi += OpenSettingsWindow;
+        // 允许在拍照模式（GPose）中正常打开和显示插件界面
+        _pi.UiBuilder.DisableGposeUiHide = true;
         _framework.Update += OnFrameworkUpdate;
 
         _commands.AddHandler(CmdMain, new CommandInfo(OnCommand) { HelpMessage = "打开/关闭 Mixwell 模组图库" });

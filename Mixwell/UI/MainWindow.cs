@@ -534,19 +534,16 @@ public sealed partial class MainWindow : Window
         float avail = ImGui.GetContentRegionAvail().X;
         float gap = ImGui.GetStyle().ItemSpacing.X;
 
-        int missingForCapture = filtered.Count(m => m.SupportsAutoCapture && !_previewCache.HasAnyPreview(m.DirectoryName));
-        string batchLabel = _autoCapture.IsRunning ? "暂停拍图" : $"批量拍封面 ({missingForCapture})";
         string inboxLabel = $"收件箱 ({_inbox.PendingCount})";
         const string refreshLabel = "刷新";
         const string settingsLabel = "设置";
 
         float toggleW = 46f;
-        float batchW = MeasureButton(batchLabel, 96f);
         float inboxW = MeasureButton(inboxLabel, 68f);
         float refreshW = MeasureButton(refreshLabel, 50f);
         float settingsW = MeasureButton(settingsLabel, 50f);
         float togglesBlockW = toggleW * 2f + gap * 2f;
-        float buttonsW = batchW + inboxW + refreshW + settingsW + gap * 3f;
+        float buttonsW = inboxW + refreshW + settingsW + gap * 2f;
         bool compactTop = avail < togglesBlockW + buttonsW + 170f;
         float searchW = compactTop
             ? MathF.Max(140f, avail - togglesBlockW)
@@ -593,36 +590,9 @@ public sealed partial class MainWindow : Window
                 _searchQuery = "";
         }
 
-        // 批量拍封面 / 暂停拍图（窄窗自动换行，不裁切）
+        // 收件箱（窄窗自动换行，不裁切）
         if (!compactTop)
             ImGui.SameLine();
-        using (UiTheme.PushButton(_autoCapture.IsRunning ? ButtonKind.Danger : ButtonKind.Primary))
-        {
-            if (ImGui.Button($"{batchLabel}##TopBatch", new Vector2(batchW, 28f)))
-            {
-                if (_autoCapture.IsRunning)
-                {
-                    _autoCapture.RequestPause();
-                    SetToast("已请求暂停拍图，正在还原原始外观...");
-                }
-                else
-                {
-                    if (!_autoCapture.IsRunning && _presetService.HasActiveOutfit)
-                        _presetService.ReleaseForModTryOn();
-                    bool ok = _autoCapture.StartBatch(filtered, out string feedback);
-                    SetToast(feedback, !ok);
-                }
-            }
-            if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip(_autoCapture.IsRunning
-                    ? "请求暂停批量拍图，并还原原始外观。"
-                    : "仅对当前筛选结果中缺封面的服装/发型/武器自动排队：Penumbra 启用 → Glamourer 穿原装 → 裁切截屏 → 自动还原。");
-            }
-        }
-
-        // 收件箱
-        ImGui.SameLine();
         using (UiTheme.PushButton(_inbox.PendingCount > 0 ? ButtonKind.Amber : ButtonKind.Secondary))
         {
             if (ImGui.Button($"{inboxLabel}##TopInbox", new Vector2(inboxW, 28f)))
