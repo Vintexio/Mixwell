@@ -22,12 +22,9 @@ public class Configuration : IPluginConfiguration
     public bool OnlyGlamourerWearableMods { get; set; } = true;
 
     /// <summary>
-    /// 下载目录收件箱监控列表。
+    /// 下载目录收件箱监控列表（不在属性初始化器里塞默认值，避免 Newtonsoft.Json 反序列化时每次重载都重复追加）。
     /// </summary>
-    public List<string> InboxWatchPaths { get; set; } = new()
-    {
-        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
-    };
+    public List<string> InboxWatchPaths { get; set; } = new();
 
     /// <summary>
     /// 是否启用下载目录监控。

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
@@ -70,7 +71,29 @@ public sealed class Plugin : IDalamudPlugin
         // pluginConfigs\Mixwell.json 与 pluginConfigs\Mixwell\，先把旧 ModAtlas 配置与缓存/封面无感迁移过来。
         MixwellMigration.Run(_pi, pluginLog);
 
-        _config = _pi.GetPluginConfig() as Configuration ?? new Configuration();
+        var loadedConfig = _pi.GetPluginConfig() as Configuration;
+        bool isFreshConfig = loadedConfig == null;
+        _config = loadedConfig ?? new Configuration();
+        _config.InboxWatchPaths ??= new List<string>();
+        if (isFreshConfig && _config.InboxWatchPaths.Count == 0)
+        {
+            var downloads = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (!string.IsNullOrWhiteSpace(downloads))
+                _config.InboxWatchPaths.Add(downloads);
+        }
+        else if (_config.InboxWatchPaths.Count > 1)
+        {
+            var deduped = _config.InboxWatchPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (deduped.Count != _config.InboxWatchPaths.Count)
+            {
+                _config.InboxWatchPaths = deduped;
+                _pi.SavePluginConfig(_config);
+            }
+        }
         _config.DynamicPriority ??= new DynamicPriorityConfig();
         _config.DynamicPriority.Normalize();
         var dataDir = _pi.GetPluginConfigDirectory();

@@ -462,10 +462,14 @@ public sealed class SettingsWindow : Window
         {
             if (ImGui.Button("添加目录##AddWatchPath", new Vector2(addW, 0f)) && !string.IsNullOrWhiteSpace(_newWatchPath))
             {
-                _config.InboxWatchPaths.Add(_newWatchPath.Trim());
+                var trimmed = _newWatchPath.Trim();
+                if (!_config.InboxWatchPaths.Any(p => string.Equals(p, trimmed, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _config.InboxWatchPaths.Add(trimmed);
+                    _saveConfig();
+                    _inbox.RestartWatchers();
+                }
                 _newWatchPath = string.Empty;
-                _saveConfig();
-                _inbox.RestartWatchers();
             }
         }
     }

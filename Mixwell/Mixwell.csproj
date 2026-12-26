@@ -10,7 +10,7 @@
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-    <Version>0.2.4.0</Version>
+    <Version>0.2.5.0</Version>
     <AssemblyName>Mixwell</AssemblyName>
     <RootNamespace>ModAtlas</RootNamespace>
     <DalamudLibPath Condition="'$(DalamudLibPath)' == ''">$(AppData)\XIVLauncherCN\addon\Hooks\dev\</DalamudLibPath>
