@@ -178,26 +178,29 @@ public sealed class LuminaCatalogService
         }
     }
 
-    public VanillaItemRef? FindEquipment(ushort modelId, string slotSuffix, IReadOnlyCollection<ushort>? preferredVariants = null)
+    public VanillaItemRef? FindEquipment(ushort modelId, string slotSuffix, IReadOnlyCollection<ushort>? preferredVariants = null, string? nameHint = null)
     {
         if (!_initialized || modelId == 0) return null;
 
         var normalizedSuffix = slotSuffix.ToLowerInvariant();
         if (normalizedSuffix == "ril") normalizedSuffix = "rir";
 
-        // 1. 路径中真实出现的材质变体：升序优先精确命中。
+        // 1. 路径中真实出现的材质变体：优先从命中的变体中选（若传入 Mod 名称提示如“红莲节”，优先命中名称吻合的变体）。
         if (preferredVariants is { Count: > 0 })
         {
+            var matched = new List<VanillaItemRef>();
             foreach (var variantId in preferredVariants.OrderBy(v => v))
             {
                 if (_equipVariantLookup.TryGetValue((modelId, normalizedSuffix, variantId), out var variantItem))
-                    return variantItem;
+                    matched.Add(variantItem);
             }
+            if (matched.Count > 0)
+                return PickBestByNameHint(matched, nameHint) ?? matched[0];
         }
 
-        // 2. 原版模型同部位兜底。
+        // 2. 原版模型同部位兜底（若 Mod 仅改模型未细分变体，同样按 Mod 名称提示优先匹配，如“红莲节”优先选 485-5）。
         if (_equipLookup.TryGetValue((modelId, normalizedSuffix), out var list) && list.Count > 0)
-            return list[0];
+            return PickBestByNameHint(list, nameHint) ?? list[0];
 
         // 3. Lumina Item 表中没有的 NPC/自定义模型：构造 Glamourer 64 位 CustomItemId。
         byte fullEquipType = normalizedSuffix switch
@@ -257,6 +260,42 @@ public sealed class LuminaCatalogService
             ModelId = modelId,
             VariantId = vByte
         };
+    }
+
+    private static VanillaItemRef? PickBestByNameHint(List<VanillaItemRef> candidates, string? nameHint)
+    {
+        if (candidates.Count == 0) return null;
+        if (candidates.Count == 1 || string.IsNullOrWhiteSpace(nameHint)) return candidates[0];
+
+        VanillaItemRef best = candidates[0];
+        int bestScore = ScoreItemByNameHint(best.Name, nameHint);
+        for (int i = 1; i < candidates.Count; i++)
+        {
+            int score = ScoreItemByNameHint(candidates[i].Name, nameHint);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = candidates[i];
+            }
+        }
+        return best;
+    }
+
+    private static int ScoreItemByNameHint(string? itemName, string nameHint)
+    {
+        if (string.IsNullOrWhiteSpace(itemName) || string.IsNullOrWhiteSpace(nameHint)) return 0;
+        if (nameHint.Contains(itemName, StringComparison.OrdinalIgnoreCase)) return itemName.Length * 10;
+
+        for (int len = Math.Min(4, itemName.Length); len >= 2; len--)
+        {
+            for (int start = 0; start <= itemName.Length - len; start++)
+            {
+                var seg = itemName.Substring(start, len);
+                if (nameHint.Contains(seg, StringComparison.OrdinalIgnoreCase))
+                    return len * 10 + (start == 0 ? 5 : 0);
+            }
+        }
+        return 0;
     }
 
     public VanillaItemRef? FindWeapon(ushort modelId, IReadOnlyCollection<(ushort BodyId, ushort VariantId)>? preferredVariants = null)
@@ -513,7 +552,8 @@ public sealed class LuminaPathClassifier : IModClassifier
                 variants.UnionWith(unscoped);
             }
 
-            var item = _catalog.FindEquipment(modelId, suffix, variants);
+            string nameHint = $"{entry.DisplayName} {entry.DirectoryName}";
+            var item = _catalog.FindEquipment(modelId, suffix, variants, nameHint);
             if (item != null && seenItems.Add(item.ItemId))
                 entry.VanillaItems.Add(item);
         }

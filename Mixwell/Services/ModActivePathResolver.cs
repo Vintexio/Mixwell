@@ -57,6 +57,7 @@ public static class ModActivePathResolver
             return plan;
 
         var activePaths = new List<string>();
+        var activeFileTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var eqdpRacesForHead = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         try
@@ -68,12 +69,12 @@ public static class ModActivePathResolver
                 int fileVersion = root["FileVersion"]?.Value<int>() ?? 3;
                 if (fileVersion >= 4 || root["DefaultData"] != null || root["Groups"] != null)
                 {
-                    ParseV4Meta(root, plan.EffectiveSettings, activePaths, eqdpRacesForHead);
+                    ParseV4Meta(root, plan.EffectiveSettings, activePaths, activeFileTargets, eqdpRacesForHead);
                     plan.HasParsedActivePaths = activePaths.Count > 0;
                 }
                 else
                 {
-                    ParseV3Files(mod.FullPath, plan.EffectiveSettings, activePaths, eqdpRacesForHead);
+                    ParseV3Files(mod.FullPath, plan.EffectiveSettings, activePaths, activeFileTargets, eqdpRacesForHead);
                     plan.HasParsedActivePaths = activePaths.Count > 0;
                 }
             }
@@ -94,6 +95,35 @@ public static class ModActivePathResolver
         var weaponVariants = new Dictionary<ushort, HashSet<(ushort BodyId, ushort VariantId)>>();
         var weaponOrder = new List<ushort>();
         var seenWeapons = new HashSet<ushort>();
+
+        var equipVariantDiffuseBytes = new Dictionary<(ushort ModelId, string Suffix, ushort VariantId), long>();
+        var fileLenCache = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+
+        long ResolveTargetBytes(string gamePath)
+        {
+            if (!activeFileTargets.TryGetValue(gamePath, out var rel) || string.IsNullOrWhiteSpace(rel)) return 0L;
+            if (fileLenCache.TryGetValue(rel, out var cached)) return cached;
+            long len = 0L;
+            try
+            {
+                var full = Path.IsPathRooted(rel) ? rel : Path.Combine(mod.FullPath, rel);
+                if (File.Exists(full)) len = new FileInfo(full).Length;
+            }
+            catch { len = 0L; }
+            fileLenCache[rel] = len;
+            return len;
+        }
+
+        void RecordDiffuseSize(ushort mid, string suf, string path)
+        {
+            if (!path.EndsWith("_d.tex", StringComparison.OrdinalIgnoreCase)) return;
+            if (!TryExtractVariant(path, out var vid)) return;
+            long sz = ResolveTargetBytes(path);
+            if (sz <= 0) return;
+            var k = (mid, suf, vid);
+            if (!equipVariantDiffuseBytes.TryGetValue(k, out var oldSz) || sz > oldSz)
+                equipVariantDiffuseBytes[k] = sz;
+        }
 
         foreach (var raw in activePaths)
         {
@@ -126,6 +156,7 @@ public static class ModActivePathResolver
                 var mid = ushort.Parse(eqM.Groups[1].Value, CultureInfo.InvariantCulture);
                 var suf = eqM.Groups[2].Value.ToLowerInvariant();
                 RegisterEquipPath(equipVariants, equipOrder, mid, suf, path);
+                RecordDiffuseSize(mid, suf, path);
                 continue;
             }
 
@@ -136,6 +167,7 @@ public static class ModActivePathResolver
                 var suf = accM.Groups[2].Value.ToLowerInvariant();
                 if (suf == "ril") suf = "rir";
                 RegisterEquipPath(equipVariants, equipOrder, mid, suf, path);
+                RecordDiffuseSize(mid, suf, path);
                 continue;
             }
 
@@ -175,8 +207,27 @@ public static class ModActivePathResolver
                 continue;
             }
 
+            string nameHint = $"{mod.DisplayName} {mod.DirectoryName}";
             var variants = equipVariants[(mid, suf)];
-            var item = catalog.FindEquipment(mid, suf, variants);
+            // 若同部位有多个变体，剔除 1~4KB 透明占位贴图变体，优先保留真正携带大体积主漫反射贴图(_d.tex)的变体
+            if (variants.Count > 1)
+            {
+                long maxDiff = 0;
+                foreach (var vid in variants)
+                {
+                    if (equipVariantDiffuseBytes.TryGetValue((mid, suf, vid), out var sz) && sz > maxDiff)
+                        maxDiff = sz;
+                }
+                if (maxDiff >= 16384)
+                {
+                    var realVariants = variants
+                        .Where(vid => equipVariantDiffuseBytes.TryGetValue((mid, suf, vid), out var sz) && sz >= maxDiff / 8)
+                        .ToHashSet();
+                    if (realVariants.Count > 0)
+                        variants = realVariants;
+                }
+            }
+            var item = catalog.FindEquipment(mid, suf, variants, nameHint);
             if (item != null && seenItemIds.Add(item.ItemId))
                 plan.ActiveVanillaItems.Add(item);
         }
@@ -196,10 +247,11 @@ public static class ModActivePathResolver
         JObject root,
         Dictionary<string, List<string>> effectiveSettings,
         List<string> activePaths,
+        Dictionary<string, string> activeFileTargets,
         HashSet<string> eqdpRacesForHead)
     {
         if (root["DefaultData"] is JObject def)
-            CollectOptionFiles(def, activePaths, eqdpRacesForHead);
+            CollectOptionFiles(def, activePaths, activeFileTargets, eqdpRacesForHead);
 
         if (root["Groups"] is not JArray groups)
             return;
@@ -250,7 +302,7 @@ public static class ModActivePathResolver
                     if (chosen.Any(c => string.Equals(c, o.Name, StringComparison.OrdinalIgnoreCase)))
                     {
                         if (o.FileCount > 0) anyGroupSelectedNonEmpty = true;
-                        CollectOptionFiles(o.Obj, activePaths, eqdpRacesForHead);
+                        CollectOptionFiles(o.Obj, activePaths, activeFileTargets, eqdpRacesForHead);
                     }
                 }
             }
@@ -278,7 +330,7 @@ public static class ModActivePathResolver
                     foreach (var o in opts)
                     {
                         if (fallback.Any(c => string.Equals(c, o.Name, StringComparison.OrdinalIgnoreCase)))
-                            CollectOptionFiles(o.Obj, activePaths, eqdpRacesForHead);
+                            CollectOptionFiles(o.Obj, activePaths, activeFileTargets, eqdpRacesForHead);
                     }
                 }
             }
@@ -289,13 +341,14 @@ public static class ModActivePathResolver
         string modFullPath,
         Dictionary<string, List<string>> effectiveSettings,
         List<string> activePaths,
+        Dictionary<string, string> activeFileTargets,
         HashSet<string> eqdpRacesForHead)
     {
         var defPath = Path.Combine(modFullPath, "default_mod.json");
         if (File.Exists(defPath))
         {
             var defObj = JObject.Parse(File.ReadAllText(defPath));
-            CollectOptionFiles(defObj, activePaths, eqdpRacesForHead);
+            CollectOptionFiles(defObj, activePaths, activeFileTargets, eqdpRacesForHead);
         }
 
         foreach (var gf in Directory.GetFiles(modFullPath, "group_*.json"))
@@ -328,7 +381,7 @@ public static class ModActivePathResolver
                     foreach (var o in opts)
                     {
                         if (chosen.Any(c => string.Equals(c, o.Name, StringComparison.OrdinalIgnoreCase)))
-                            CollectOptionFiles(o.Obj, activePaths, eqdpRacesForHead);
+                            CollectOptionFiles(o.Obj, activePaths, activeFileTargets, eqdpRacesForHead);
                     }
                 }
             }
@@ -366,12 +419,17 @@ public static class ModActivePathResolver
         return count;
     }
 
-    private static void CollectOptionFiles(JObject opt, List<string> activePaths, HashSet<string> eqdpRacesForHead)
+    private static void CollectOptionFiles(JObject opt, List<string> activePaths, Dictionary<string, string> activeFileTargets, HashSet<string> eqdpRacesForHead)
     {
         if (opt["Files"] is JObject files)
         {
             foreach (var prop in files.Properties())
+            {
                 activePaths.Add(prop.Name);
+                var targetRel = prop.Value?.Value<string>();
+                if (!string.IsNullOrWhiteSpace(targetRel))
+                    activeFileTargets[prop.Name] = targetRel;
+            }
         }
         if (opt["FileSwaps"] is JObject swaps)
         {

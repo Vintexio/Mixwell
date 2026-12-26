@@ -32,7 +32,6 @@ public sealed class WardrobeHistoryEntry
 /// </summary>
 public sealed class WardrobeSlotService : IDisposable
 {
-    private const int TemporaryPriority = 99999;
     private const int ReapplyDelayMs = 450;
     private const int MaxHistory = 10;
     private static readonly Regex HairSlotRegex = new(@"发型\s*#?(\d+)", RegexOptions.Compiled);
@@ -320,7 +319,7 @@ public sealed class WardrobeSlotService : IDisposable
             var plan = ModActivePathResolver.Resolve(mod, _indexService.LuminaCatalog, liveSettings, normRace);
             plan.EffectiveSettings[groupName] = new List<string> { optionName };
 
-            bool tempOk = _modSource.TrySetTemporaryModOnPlayer(mod.DirectoryName, true, TemporaryPriority, plan.EffectiveSettings);
+            bool tempOk = _modSource.TrySetTemporaryModOnPlayer(mod.DirectoryName, true, ComputeTemporaryPriority(mod), plan.EffectiveSettings);
             _modSource.RedrawSelf();
 
             if (plan.HasParsedActivePaths && plan.ActiveVanillaItems.Count > 0)
@@ -437,7 +436,8 @@ public sealed class WardrobeSlotService : IDisposable
             _modSource.TrySetModEnabled(colId, mod.DirectoryName, true);
         }
 
-        if (!_modSource.TrySetTemporaryModOnPlayer(mod.DirectoryName, true, TemporaryPriority, applyPlan.EffectiveSettings))
+        int tempPriority = ComputeTemporaryPriority(mod);
+        if (!_modSource.TrySetTemporaryModOnPlayer(mod.DirectoryName, true, tempPriority, applyPlan.EffectiveSettings))
         {
             RollbackTemporaryBodyAdjustments(bodyRollback);
             // 回滚旧临时层，保持之前的试穿外观。
@@ -445,7 +445,10 @@ public sealed class WardrobeSlotService : IDisposable
             if (colId != Guid.Empty && !wasEnabled && _beforeWardrobeMods.Remove(mod.DirectoryName))
                 _modSource.TrySetModEnabled(colId, mod.DirectoryName, false);
             foreach (var removed in removedDirs)
-                _modSource.TrySetTemporaryModOnPlayer(removed, true, TemporaryPriority, new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase));
+            {
+                var removedEntry = _indexService.FindByDir(removed) ?? _indexService.GetAllEntriesSnapshot()?.FirstOrDefault(m => string.Equals(m.DirectoryName, removed, StringComparison.OrdinalIgnoreCase));
+                _modSource.TrySetTemporaryModOnPlayer(removed, true, ComputeTemporaryPriority(removedEntry), new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase));
+            }
             feedback = $"Penumbra 未能挂载临时层「{mod.DirectoryName}」，已尝试恢复之前的临时试穿。";
             return false;
         }
@@ -931,7 +934,6 @@ public sealed class WardrobeSlotService : IDisposable
 
         var target = candidates[0].Entry;
         var activationPriority = maxEnabledPriority == int.MinValue ? 1 : Math.Max(1, maxEnabledPriority + 1);
-        if (activationPriority >= TemporaryPriority) activationPriority = TemporaryPriority - 1;
 
         var targetSettings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         if (colId != Guid.Empty && _modSource.TryGetModSettings(colId, target.DirectoryName, out _, out _, out var targetLive) && targetLive != null)
@@ -1115,11 +1117,58 @@ public sealed class WardrobeSlotService : IDisposable
                 settings = CloneSettings(liveSettings);
 
             if (!FillBodyOptionGroups(entry, activeBase, settings)) continue;
-            if (_modSource.TrySetTemporaryModOnPlayer(dir, true, TemporaryPriority, settings))
+            if (_modSource.TrySetTemporaryModOnPlayer(dir, true, ComputeTemporaryPriority(entry), settings))
                 _log.Information($"[Mixwell] [衣橱散件] 底模变化后重匹配临时服装体型选项：{dir} -> {activeBase.BodyFamily}/{activeBase.BodySubType}");
             else
                 _log.Warning($"[Mixwell] [衣橱散件] 底模变化后重匹配临时服装体型选项失败：{dir}");
         }
+    }
+
+    /// <summary>
+    /// 仅针对当前真正冲突的已启用/临时试穿 Mod 计算最小够用的临时优先级（maxConflict + 1）；
+    /// 无冲突时保留原优先级不动，不再硬编码 99999 大数字；撤掉临时层后原优先级完整还原。
+    /// </summary>
+    private int ComputeTemporaryPriority(ModEntry? mod)
+    {
+        if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) return 1;
+        int basePriority = mod.Priority;
+        int maxConflict = int.MinValue;
+        try
+        {
+            var all = _indexService.GetAllEntriesSnapshot();
+            if (all != null)
+            {
+                var tempSet = new HashSet<string>(_activeTempMods.Values, StringComparer.OrdinalIgnoreCase);
+                var conflictSet = mod.ConflictingModDirs != null
+                    ? new HashSet<string>(mod.ConflictingModDirs, StringComparer.OrdinalIgnoreCase)
+                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var itemIds = mod.VanillaItems != null
+                    ? mod.VanillaItems.Where(i => i != null && i.ItemId != 0).Select(i => i.ItemId).ToHashSet()
+                    : new HashSet<ulong>();
+
+                foreach (var other in all)
+                {
+                    if (other == null || string.IsNullOrWhiteSpace(other.DirectoryName)) continue;
+                    if (string.Equals(other.DirectoryName, mod.DirectoryName, StringComparison.OrdinalIgnoreCase)) continue;
+                    bool otherActive = other.IsEnabled || tempSet.Contains(other.DirectoryName);
+                    if (!otherActive) continue;
+
+                    bool isConflict = conflictSet.Contains(other.DirectoryName)
+                                      || (itemIds.Count > 0 && other.VanillaItems != null && other.VanillaItems.Any(i => i != null && itemIds.Contains(i.ItemId)));
+                    if (!isConflict) continue;
+
+                    int otherPrio = other.Priority;
+                    if (otherPrio > maxConflict) maxConflict = otherPrio;
+                }
+            }
+        }
+        catch { /* 忽略快照异常，回退原优先级 */ }
+
+        if (maxConflict == int.MinValue || basePriority > maxConflict)
+            return basePriority;
+        long needed = (long)maxConflict + 1L;
+        if (needed > int.MaxValue - 10) needed = int.MaxValue - 10;
+        return (int)needed;
     }
 
     private static Dictionary<string, List<string>> CloneSettings(Dictionary<string, List<string>>? settings)
