@@ -1740,14 +1740,25 @@ public sealed class WardrobeSlotService : IDisposable
 
         var activeTempDirs = new HashSet<string>(_activeTempMods.Values, StringComparer.OrdinalIgnoreCase);
         var activeBaseBodies = new List<ModEntry>();
+        var activeBodyFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in snapshot)
         {
-            if (m == null || !m.IsBaseBodyMod || string.IsNullOrWhiteSpace(m.BodyFamily)) continue;
+            if (m == null || string.IsNullOrWhiteSpace(m.BodyFamily)) continue;
             if (string.Equals(m.BodyFamily, "Unknown", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(m.BodyFamily, "Universal", StringComparison.OrdinalIgnoreCase))
                 continue;
             bool isActive = m.IsEnabled || activeTempDirs.Contains(m.DirectoryName);
-            if (isActive) activeBaseBodies.Add(m);
+            if (!isActive) continue;
+            if (m.IsBaseBodyMod)
+            {
+                activeBaseBodies.Add(m);
+                activeBodyFamilies.Add(m.BodyFamily);
+            }
+            else if (ProvidesBodyResource(m))
+            {
+                // 兼容官方 Bibo+ / YAB / Rue 等带贴图或内衣的完整素体包（虽非“纯底模”，但已实际提供该族素体）
+                activeBodyFamilies.Add(m.BodyFamily);
+            }
         }
 
         // 1. 检查：服装要求的素体族在当前集合里是否有对应启用中的基础素体
@@ -1759,9 +1770,9 @@ public sealed class WardrobeSlotService : IDisposable
                 || string.Equals(m.BodyFamily, "Universal", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            bool hasMatchingBase = activeBaseBodies.Any(b =>
-                string.Equals(b.BodyFamily, m.BodyFamily, StringComparison.OrdinalIgnoreCase));
-            if (hasMatchingBase) continue;
+            // 衣服本身自带身体模型/材质或当前集合已有任意启用中的同族素体包，均不误报
+            if (ProvidesBodyResource(m) || activeBodyFamilies.Contains(m.BodyFamily))
+                continue;
 
             // 先找严格 IsBaseBodyMod，找不到再兜底找含该素体族名且含 body/base/素体关键词的 Mod
             var candidate = snapshot
@@ -1808,6 +1819,23 @@ public sealed class WardrobeSlotService : IDisposable
         }
 
         return null;
+    }
+
+    private static bool ProvidesBodyResource(ModEntry mod)
+    {
+        if (LooksLikeBodyPack(mod)) return true;
+        if (mod.ReplacedGamePaths != null)
+        {
+            foreach (var p in mod.ReplacedGamePaths)
+            {
+                if (string.IsNullOrEmpty(p)) continue;
+                if (p.Contains("/obj/body/", StringComparison.OrdinalIgnoreCase)
+                    || p.Contains("_bibo.", StringComparison.OrdinalIgnoreCase)
+                    || p.Contains("bibo", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static bool LooksLikeBodyPack(ModEntry mod)
