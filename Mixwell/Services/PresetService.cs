@@ -208,6 +208,98 @@ public sealed class PresetService : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// 为 Glamourer 导入的预设反查匹配的 Penumbra Mod（按穿戴装备 ItemId 与发型 ID），
+    /// 自动启用并赋予高于当前合集最高优先级的提权值。
+    /// </summary>
+    public int PopulateEnabledModsFromGlamourerDesign(ModPreset preset)
+    {
+        if (preset == null || string.IsNullOrWhiteSpace(preset.GlamourerStateBase64)) return 0;
+        var colId = _indexService.CurrentCollectionId;
+        var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId);
+        if (resolved.Count == 0) return 0;
+        preset.EnabledMods = resolved;
+        return resolved.Count;
+    }
+
+    private List<PresetModState> ResolvePresetModsFromGlamourerDesign(string? presetName, string? stateBase64, Guid colId)
+    {
+        var result = new List<PresetModState>();
+        if (!_appearance.TryExtractDesignRequirements(stateBase64, out var itemIds, out var hairId, out var raceCode))
+            return result;
+
+        var allMods = _indexService.GetSnapshot();
+        if (allMods == null || allMods.Count == 0) return result;
+
+        int maxPriority = 0;
+        foreach (var m in allMods)
+        {
+            if (m != null && m.IsEnabled && m.Priority > maxPriority)
+                maxPriority = m.Priority;
+        }
+        int elevatedPriority = Math.Max(100, maxPriority + 20);
+        var chosenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        ModEntry? PickBestCandidate(IEnumerable<ModEntry> candidates)
+        {
+            return candidates
+                .OrderByDescending(m => m.IsEnabled ? 1 : 0)
+                .ThenByDescending(m => !string.IsNullOrWhiteSpace(presetName)
+                    && (presetName.Contains(m.DisplayName, StringComparison.OrdinalIgnoreCase)
+                        || m.DisplayName.Contains(presetName, StringComparison.OrdinalIgnoreCase)) ? 1 : 0)
+                .ThenByDescending(m => m.Priority)
+                .FirstOrDefault();
+        }
+
+        void AddModIfNew(ModEntry? mod)
+        {
+            if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) return;
+            if (!chosenDirs.Add(mod.DirectoryName)) return;
+
+            Dictionary<string, List<string>> settings = new(StringComparer.OrdinalIgnoreCase);
+            if (colId != Guid.Empty && _modSource.TryGetModSettings(colId, mod.DirectoryName, out _, out _, out var liveSettings) && liveSettings != null)
+                settings = CloneSettings(liveSettings);
+
+            result.Add(new PresetModState
+            {
+                ModDir = mod.DirectoryName,
+                DisplayName = mod.DisplayName ?? string.Empty,
+                Enabled = true,
+                Priority = Math.Max(mod.Priority, elevatedPriority),
+                Settings = settings,
+            });
+        }
+
+        if (hairId > 0)
+        {
+            var normRace = string.IsNullOrWhiteSpace(raceCode) ? string.Empty : RaceCatalog.NormalizeRaceCode(raceCode);
+            var hairCandidates = allMods.Where(m =>
+            {
+                if (m == null) return false;
+                if (normRace.Length > 0 && m.HairIdsByRace is { Count: > 0 })
+                {
+                    foreach (var kv in m.HairIdsByRace)
+                    {
+                        if (string.Equals(RaceCatalog.NormalizeRaceCode(kv.Key), normRace, StringComparison.OrdinalIgnoreCase)
+                            && kv.Value != null && kv.Value.Contains(hairId))
+                            return true;
+                    }
+                }
+                return m.HairIds != null && m.HairIds.Contains(hairId);
+            });
+            AddModIfNew(PickBestCandidate(hairCandidates));
+        }
+
+        foreach (var itemId in itemIds)
+        {
+            var equipCandidates = allMods.Where(m =>
+                m != null && m.VanillaItems != null && m.VanillaItems.Any(v => v != null && v.ItemId == itemId));
+            AddModIfNew(PickBestCandidate(equipCandidates));
+        }
+
+        return result;
+    }
+
     private static Dictionary<string, List<string>> CloneSettings(IDictionary<string, List<string>>? source)
     {
         var copy = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -317,6 +409,17 @@ public sealed class PresetService : IDisposable
                     Priority = item.Priority,
                     Settings = CloneSettings(item.Settings),
                 });
+            }
+        }
+
+        // Glamourer 导入的预设往往 EnabledMods 为空：自动从当前 Mod 库反查匹配的服装/发型 Mod 并默认提权启用！
+        if (targets.Count == 0)
+        {
+            var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId);
+            foreach (var item in resolved)
+            {
+                if (!seen.Add(item.ModDir)) continue;
+                targets.Add(item);
             }
         }
 

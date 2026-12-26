@@ -771,15 +771,15 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
     /// <summary>皇帝的新衣原版道具 ID；武器无对应隐藏道具返回 0。</summary>
     public static uint GetEmperorItemId(EquipSlot slot) => slot switch
     {
-        EquipSlot.Head => 9289u,
-        EquipSlot.Body => 9290u,
-        EquipSlot.Hands => 9291u,
-        EquipSlot.Legs => 9292u,
-        EquipSlot.Feet => 9293u,
-        EquipSlot.Neck => 9294u,
-        EquipSlot.Ears => 9295u,
-        EquipSlot.Wrists => 9296u,
-        EquipSlot.RFinger or EquipSlot.LFinger => 9297u,
+        EquipSlot.Head => 10032u,
+        EquipSlot.Body => 10033u,
+        EquipSlot.Hands => 10034u,
+        EquipSlot.Legs => 10035u,
+        EquipSlot.Feet => 10036u,
+        EquipSlot.Neck => 9292u,
+        EquipSlot.Ears => 9293u,
+        EquipSlot.Wrists => 9294u,
+        EquipSlot.RFinger or EquipSlot.LFinger => 9295u,
         _ => 0u,
     };
 
@@ -1018,6 +1018,48 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
             ProbeAvailability();
             return null;
         }
+    }
+
+    public bool TryExtractDesignRequirements(string? stateBase64, out HashSet<ulong> itemIds, out int hairId, out string raceCode)
+    {
+        itemIds = new HashSet<ulong>();
+        hairId = 0;
+        raceCode = string.Empty;
+        if (!TryDecodeStateBase64(stateBase64, out var state) || state == null)
+            return false;
+
+        if (FindProp(state, "Equipment")?.Value is JObject equip)
+        {
+            foreach (var prop in equip.Properties())
+            {
+                if (prop.Value is not JObject slotObj) continue;
+                var idToken = FindProp(slotObj, "ItemId")?.Value;
+                if (idToken is JObject nested && FindProp(nested, "Value")?.Value is { } valTok)
+                    idToken = valTok;
+                if (idToken == null) continue;
+                ulong itemId = 0;
+                if (idToken.Type == JTokenType.Integer) itemId = idToken.Value<ulong>();
+                else ulong.TryParse(idToken.ToString(), out itemId);
+                // 跳过空槽与皇帝的新衣 (10032..10036, 9292..9295)
+                if (itemId > 0 && !(itemId is >= 10032 and <= 10036) && !(itemId is >= 9292 and <= 9295))
+                    itemIds.Add(itemId);
+            }
+        }
+
+        if (FindProp(state, "Customize")?.Value is JObject customize)
+        {
+            var hairToken = FindProp(customize, "HairStyle")?.Value;
+            if (hairToken is JObject hObj && FindProp(hObj, "Value")?.Value is { } hVal)
+                hairToken = hVal;
+            if (hairToken != null)
+            {
+                if (hairToken.Type == JTokenType.Integer) hairId = hairToken.Value<int>();
+                else int.TryParse(hairToken.ToString(), out hairId);
+            }
+            RaceCatalog.TryGetRaceCodeFromCustomizeJson(customize.ToString(Newtonsoft.Json.Formatting.None), out raceCode);
+        }
+
+        return itemIds.Count > 0 || hairId > 0;
     }
 
     public void Dispose()

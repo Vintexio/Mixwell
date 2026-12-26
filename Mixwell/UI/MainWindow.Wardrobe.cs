@@ -61,6 +61,11 @@ public sealed partial class MainWindow
     private string _manualCaptureSlotTag = string.Empty;
     private string _manualCaptureCategory = string.Empty;
     private bool _manualCaptureHidHud;
+    private bool _manualCaptureNativeWaiting;
+    private DateTime _manualCaptureNativeDeadlineUtc;
+    private DateTime _manualCaptureNativeSinceUtc;
+    private string _manualCaptureScreenshotDir = string.Empty;
+    private HashSet<string> _manualCaptureExistingFiles = new(StringComparer.OrdinalIgnoreCase);
     private Action<string?>? _manualCaptureCallback;
 
     private void ScheduleCleanManualCapture(string previewKey, string slotTag, string category, Action<string?>? onCaptured = null)
@@ -71,32 +76,108 @@ public sealed partial class MainWindow
         _manualCaptureCategory = category;
         _manualCaptureCallback = onCaptured;
         _manualCaptureHidHud = false;
+        _manualCaptureNativeWaiting = false;
+        _manualCaptureExistingFiles.Clear();
         if (_config.AutoHideGameHudOnCapture)
         {
             try { _manualCaptureHidHud = _gearsetSwitcher.EnsureHudHidden(); } catch { _manualCaptureHidHud = false; }
         }
-        _manualCaptureAtUtc = DateTime.UtcNow.AddMilliseconds(180);
+        _manualCaptureAtUtc = DateTime.UtcNow.AddMilliseconds(160);
         _manualCapturePending = true;
     }
 
     private void ProcessPendingManualCapture()
     {
-        if (!_manualCapturePending || DateTime.UtcNow < _manualCaptureAtUtc) return;
+        if (!_manualCapturePending) return;
+
+        // 阶段 1：等游戏隐藏 HUD 渲染完成，触发 FF14 原生截图（不含任何 ImGui 插件窗口）
+        if (!_manualCaptureNativeWaiting)
+        {
+            if (DateTime.UtcNow < _manualCaptureAtUtc) return;
+            _manualCaptureScreenshotDir = PreviewCacheService.ResolveFfxivScreenshotDirectory();
+            _manualCaptureExistingFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (Directory.Exists(_manualCaptureScreenshotDir))
+                {
+                    foreach (var f in Directory.EnumerateFiles(_manualCaptureScreenshotDir))
+                    {
+                        if (PreviewCacheService.IsNativeScreenshotFile(f))
+                            _manualCaptureExistingFiles.Add(f);
+                    }
+                }
+            }
+            catch { }
+
+            _manualCaptureNativeSinceUtc = DateTime.UtcNow.AddSeconds(-2);
+            bool sent = PreviewCacheService.TriggerNativeFfxivScreenshot();
+            if (sent && Directory.Exists(_manualCaptureScreenshotDir))
+            {
+                _manualCaptureNativeWaiting = true;
+                _manualCaptureNativeDeadlineUtc = DateTime.UtcNow.AddMilliseconds(1400);
+                return;
+            }
+        }
+        else
+        {
+            // 阶段 2：轮询原生截图目录的新文件；若成功则裁切保存并删除临时原生图
+            try
+            {
+                if (Directory.Exists(_manualCaptureScreenshotDir))
+                {
+                    var newest = Directory.EnumerateFiles(_manualCaptureScreenshotDir)
+                        .Where(f => PreviewCacheService.IsNativeScreenshotFile(f) && !_manualCaptureExistingFiles.Contains(f))
+                        .OrderByDescending(f => File.GetLastWriteTimeUtc(f))
+                        .FirstOrDefault();
+
+                    if (!string.IsNullOrEmpty(newest) && File.GetLastWriteTimeUtc(newest) >= _manualCaptureNativeSinceUtc)
+                    {
+                        if (_previewCache.TryCropAndSaveScreenshotFile(
+                            _manualCaptureKey,
+                            newest,
+                            out var savedNative,
+                            string.IsNullOrEmpty(_manualCaptureSlotTag) ? null : _manualCaptureSlotTag))
+                        {
+                            FinishManualCapture(true, savedNative, isNative: true);
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (DateTime.UtcNow < _manualCaptureNativeDeadlineUtc)
+                return;
+        }
+
+        // 兜底：原生截图未在时限内产出（例如玩家改过截图热键）时回退窗口区域截屏
+        bool ok = _previewCache.TryCaptureGameWindowCenter(
+            _manualCaptureKey,
+            out var savedFallback,
+            string.IsNullOrEmpty(_manualCaptureSlotTag) ? null : _manualCaptureSlotTag);
+        FinishManualCapture(ok, savedFallback, isNative: false);
+    }
+
+    private void FinishManualCapture(bool ok, string? savedPath, bool isNative)
+    {
         string key = _manualCaptureKey;
-        string slotTag = _manualCaptureSlotTag;
         string category = _manualCaptureCategory;
         bool restoreHud = _manualCaptureHidHud;
         var cb = _manualCaptureCallback;
+
         _manualCapturePending = false;
+        _manualCaptureNativeWaiting = false;
         _manualCaptureHidHud = false;
         _manualCaptureCallback = null;
+        _manualCaptureExistingFiles.Clear();
+
         try
         {
-            bool ok = _previewCache.TryCaptureGameWindowCenter(key, out var saved, string.IsNullOrEmpty(slotTag) ? null : slotTag);
             _cardImageIndex[key] = 0;
             _previewCache.ClearMemoryCache();
-            if (ok) cb?.Invoke(saved);
+            if (ok) cb?.Invoke(savedPath);
             string prefix = string.IsNullOrEmpty(category) ? "已抓拍当前画面为封面" : $"已抓拍当前画面作为「{category}」封面";
+            if (ok && isNative) prefix += "（纯游戏画面）";
             SetToast(ok ? prefix : "抓拍失败：未能获取到游戏画面", !ok);
         }
         finally

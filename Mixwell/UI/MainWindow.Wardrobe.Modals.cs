@@ -2274,6 +2274,7 @@ public sealed partial class MainWindow
             GlamourerStateBase64 = b64,
             CreatedAtUtc = DateTime.UtcNow,
         };
+        _presetService.PopulateEnabledModsFromGlamourerDesign(preset);
         _config.Presets.Add(preset);
         _saveConfig();
         return true;

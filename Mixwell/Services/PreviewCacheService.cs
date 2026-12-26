@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -8,6 +9,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Interface.Textures;
@@ -257,6 +259,109 @@ public sealed class PreviewCacheService : IDisposable
         catch (Exception ex)
         {
             _log.Warning($"[Mixwell] 截取游戏画面失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    private static readonly Regex ScreenShotDirRegex = new(@"^\s*ScreenShotDir\s+""([^""]+)""", RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly string[] NativeScreenshotExtensions = { ".png", ".jpg", ".jpeg", ".bmp" };
+
+    /// <summary>解析 FFXIV 原生截图目录（优先读取 FFXIV.cfg 的 ScreenShotDir）。</summary>
+    public static string ResolveFfxivScreenshotDirectory()
+    {
+        var baseDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "My Games",
+            "FINAL FANTASY XIV - A Realm Reborn");
+        var cfgPath = Path.Combine(baseDir, "FFXIV.cfg");
+        try
+        {
+            if (File.Exists(cfgPath))
+            {
+                var content = File.ReadAllText(cfgPath);
+                var m = ScreenShotDirRegex.Match(content);
+                if (m.Success)
+                {
+                    var dir = m.Groups[1].Value.Trim();
+                    if (!string.IsNullOrWhiteSpace(dir)) return dir;
+                }
+            }
+        }
+        catch
+        {
+            // 回退默认截图目录
+        }
+        return Path.Combine(baseDir, "screenshots");
+    }
+
+    /// <summary>向游戏窗口发送 PrintScreen (VK_SNAPSHOT) 触发 FF14 原生无 ImGui 截图。</summary>
+    public static bool TriggerNativeFfxivScreenshot()
+    {
+        try
+        {
+            var hwnd = Process.GetCurrentProcess().MainWindowHandle;
+            if (hwnd == IntPtr.Zero) hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+
+            const uint WM_KEYDOWN = 0x0100;
+            const uint WM_KEYUP = 0x0101;
+            const int VK_SNAPSHOT = 0x2C;
+            PostMessage(hwnd, WM_KEYDOWN, (IntPtr)VK_SNAPSHOT, (IntPtr)0x00000001);
+            PostMessage(hwnd, WM_KEYUP, (IntPtr)VK_SNAPSHOT, unchecked((IntPtr)0xC0000001));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsNativeScreenshotFile(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return false;
+        var ext = Path.GetExtension(filePath);
+        return NativeScreenshotExtensions.Any(e => string.Equals(ext, e, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// 读取 FF14 原生截图文件、按配置居中裁切并保存为 Mixwell 封面，随后删除临时原生截图文件避免堆积。
+    /// </summary>
+    public bool TryCropAndSaveScreenshotFile(string modDir, string sourceFilePath, out string? savedPath, string? slotTag = null)
+    {
+        savedPath = null;
+        if (string.IsNullOrWhiteSpace(modDir) || string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
+            return false;
+
+        try
+        {
+            using var fs = new FileStream(sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length < 1024) return false;
+
+            using var img = SharpImage.Load(fs);
+            float wRatio = Math.Clamp(_config.CaptureCropWidthRatio, 0.2f, 1.0f);
+            float hRatio = Math.Clamp(_config.CaptureCropHeightRatio, 0.2f, 1.0f);
+            int cropW = Math.Max(64, (int)(img.Width * wRatio));
+            int cropH = Math.Max(64, (int)(img.Height * hRatio));
+            int startX = Math.Max(0, (img.Width - cropW) / 2);
+            int startY = Math.Max(0, (img.Height - cropH) / 2);
+            cropW = Math.Min(cropW, img.Width - startX);
+            cropH = Math.Min(cropH, img.Height - startY);
+
+            if (cropW < img.Width || cropH < img.Height)
+            {
+                img.Mutate(x => x.Crop(new SixLabors.ImageSharp.Rectangle(startX, startY, cropW, cropH)));
+            }
+
+            savedPath = SaveResizedImage(modDir, img, "capture", slotTag, null);
+            if (savedPath != null)
+            {
+                try { File.Delete(sourceFilePath); } catch { }
+                return true;
+            }
+            return false;
+        }
+        catch
+        {
             return false;
         }
     }
@@ -905,6 +1010,9 @@ public sealed class PreviewCacheService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);

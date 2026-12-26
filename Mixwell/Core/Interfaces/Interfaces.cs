@@ -100,6 +100,8 @@ public interface IAppearanceAdapter : IDisposable
     IReadOnlyList<(Guid Id, string Name)> GetGlamourerDesigns();
     /// <summary>获取指定 Glamourer 设计的 Base64 快照。</summary>
     string? GetGlamourerDesignBase64(Guid designId);
+    /// <summary>从 Glamourer 设计/状态 Base64 中提取穿戴的装备 ItemId、发型 ID 与种族码。</summary>
+    bool TryExtractDesignRequirements(string? stateBase64, out HashSet<ulong> itemIds, out int hairId, out string raceCode);
 }
 
 /// <summary>
