@@ -138,6 +138,7 @@ public sealed partial class MainWindow
         _openImportGlamourerPopup = false;
         _weaponPromptOpen = false;
         _wardrobeConflictWarning = string.Empty;
+        _wardrobePassiveIssue = null;
     }
 
     private void DrawModeSwitcher()

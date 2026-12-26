@@ -1638,6 +1638,172 @@ public sealed class WardrobeSlotService : IDisposable
         return ok;
     }
 
+    /// <summary>被动身体/空调排查结果（用于试穿或切预设后暖黄提示与一键修复）。</summary>
+    public sealed class PassiveCheckIssue
+    {
+        public string Message { get; init; } = string.Empty;
+        public string FixLabel { get; init; } = string.Empty;
+        public string? SuggestedModDir { get; init; }
+        public bool NeedsEnableDynamicPriority { get; init; }
+    }
+
+    public PassiveCheckIssue? DiagnosePassiveIssuesForMod(ModEntry? mod, WardrobeApplyScope scope)
+    {
+        if (mod == null || scope == WardrobeApplyScope.Hair || scope == WardrobeApplyScope.Weapon)
+            return null;
+        return DiagnosePassiveIssuesCore(new[] { mod });
+    }
+
+    public PassiveCheckIssue? DiagnosePassiveIssuesForPreset(ModPreset? preset)
+    {
+        if (preset == null) return null;
+        var snapshot = _indexService.GetSnapshot();
+        if (snapshot == null || snapshot.Count == 0) return null;
+
+        var targetMods = new List<ModEntry>();
+        if (preset.EnabledMods is { Count: > 0 })
+        {
+            var byDir = snapshot
+                .Where(m => m != null && !string.IsNullOrWhiteSpace(m.DirectoryName))
+                .ToDictionary(m => m.DirectoryName, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in preset.EnabledMods)
+            {
+                if (item != null && item.Enabled && !string.IsNullOrWhiteSpace(item.ModDir) && byDir.TryGetValue(item.ModDir, out var m))
+                    targetMods.Add(m);
+            }
+        }
+        else
+        {
+            // 纯 Glamourer 预设：检查当前集合中处于启用状态的服装 Mod
+            foreach (var m in snapshot)
+            {
+                if (m != null && m.IsEnabled && !m.IsBaseBodyMod && IsClothingRelatedMod(m))
+                    targetMods.Add(m);
+            }
+        }
+        return DiagnosePassiveIssuesCore(targetMods);
+    }
+
+    public bool TryApplyPassiveIssueFix(PassiveCheckIssue? issue, out string feedback)
+    {
+        if (issue == null) { feedback = "当前没有需要修复的问题。"; return false; }
+
+        if (!string.IsNullOrWhiteSpace(issue.SuggestedModDir))
+        {
+            if (!_modSource.IsAvailable) { feedback = "Penumbra 未连接，无法自动启用素体。"; return false; }
+            var colId = _indexService.CurrentCollectionId;
+            if (colId == Guid.Empty) { feedback = "当前没有可用的 Penumbra 合集。"; return false; }
+            if (!_modSource.TrySetModEnabled(colId, issue.SuggestedModDir, true))
+            {
+                feedback = $"自动启用「{issue.SuggestedModDir}」失败，请前往 Penumbra 手动启用。";
+                return false;
+            }
+            _modSource.RedrawSelf();
+            _indexService.RefreshLivePenumbraStatesAndConflicts();
+            feedback = $"已自动启用基础素体「{issue.SuggestedModDir}」并刷新人物。";
+            _log.Information($"[Mixwell] [被动排查] {feedback}");
+            return true;
+        }
+
+        if (issue.NeedsEnableDynamicPriority)
+        {
+            _config.DynamicPriority.Enabled = true;
+            _saveConfig();
+            _modSource.RedrawSelf();
+            _indexService.RefreshLivePenumbraStatesAndConflicts();
+            feedback = "已开启「动态提权」，后续试穿或换装将自动处理覆盖冲突。";
+            _log.Information($"[Mixwell] [被动排查] {feedback}");
+            return true;
+        }
+
+        feedback = "请按提示前往 Penumbra 检查对应 Mod。";
+        return false;
+    }
+
+    private PassiveCheckIssue? DiagnosePassiveIssuesCore(IEnumerable<ModEntry> targetMods)
+    {
+        var snapshot = _indexService.GetSnapshot();
+        if (snapshot == null || snapshot.Count == 0) return null;
+
+        var activeTempDirs = new HashSet<string>(_activeTempMods.Values, StringComparer.OrdinalIgnoreCase);
+        var activeBaseBodies = new List<ModEntry>();
+        foreach (var m in snapshot)
+        {
+            if (m == null || !m.IsBaseBodyMod || string.IsNullOrWhiteSpace(m.BodyFamily)) continue;
+            if (string.Equals(m.BodyFamily, "Unknown", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.BodyFamily, "Universal", StringComparison.OrdinalIgnoreCase))
+                continue;
+            bool isActive = m.IsEnabled || activeTempDirs.Contains(m.DirectoryName);
+            if (isActive) activeBaseBodies.Add(m);
+        }
+
+        // 1. 检查：服装要求的素体族在当前集合里是否有对应启用中的基础素体
+        foreach (var m in targetMods)
+        {
+            if (m == null || m.IsBaseBodyMod || !IsClothingRelatedMod(m)) continue;
+            if (string.IsNullOrWhiteSpace(m.BodyFamily)
+                || string.Equals(m.BodyFamily, "Unknown", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.BodyFamily, "Universal", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            bool hasMatchingBase = activeBaseBodies.Any(b =>
+                string.Equals(b.BodyFamily, m.BodyFamily, StringComparison.OrdinalIgnoreCase));
+            if (hasMatchingBase) continue;
+
+            var candidate = snapshot
+                .Where(b => b != null && b.IsBaseBodyMod
+                            && string.Equals(b.BodyFamily, m.BodyFamily, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(b => b.DisplayName.Contains("Base", StringComparison.OrdinalIgnoreCase)
+                                     || b.DisplayName.Contains("Body", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                .ThenByDescending(b => b.Priority)
+                .FirstOrDefault();
+
+            string modLabel = string.IsNullOrWhiteSpace(m.DisplayName) ? m.DirectoryName : m.DisplayName;
+            string candLabel = candidate == null ? string.Empty
+                : (string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.DirectoryName : candidate.DisplayName);
+            return new PassiveCheckIssue
+            {
+                Message = candidate != null
+                    ? $"「{modLabel}」需要 {m.BodyFamily} 素体，但当前集合未启用 {m.BodyFamily} 基础素体（可能导致身体消失）。"
+                    : $"「{modLabel}」需要 {m.BodyFamily} 素体，但 Mod 库中未找到 {m.BodyFamily} 基础素体（可能导致身体消失）。",
+                FixLabel = candidate != null ? $"一键启用 {candLabel}" : string.Empty,
+                SuggestedModDir = candidate?.DirectoryName,
+            };
+        }
+
+        // 2. 检查：未开启「动态提权」，且同时启用了多个素体底座或目标 Mod 被覆盖
+        if (!_config.DynamicPriority.Enabled)
+        {
+            int distinctBodyFamilies = activeBaseBodies
+                .Select(b => b.BodyFamily)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+            bool hasShadowed = targetMods.Any(m => m != null && m.IsShadowedByConflict);
+            if (distinctBodyFamilies >= 2 || hasShadowed)
+            {
+                return new PassiveCheckIssue
+                {
+                    Message = "未开启「动态提权」，且当前集合存在多素体或 Mod 覆盖冲突（可能导致身体消失或效果不生效）。",
+                    FixLabel = "一键开启动态提权",
+                    NeedsEnableDynamicPriority = true,
+                };
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsClothingRelatedMod(ModEntry mod)
+    {
+        if (mod.Categories == null || mod.Categories.Count == 0) return false;
+        foreach (var cat in mod.Categories)
+        {
+            if (cat is "上衣" or "下装" or "套装" or "手部" or "脚部" or "头部" or "饰品")
+                return true;
+        }
+        return false;
+    }
+
     public void Dispose()
     {
         _pendingReapply = PendingReapply.None;

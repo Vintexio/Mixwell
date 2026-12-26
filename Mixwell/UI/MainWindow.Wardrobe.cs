@@ -38,6 +38,7 @@ public sealed partial class MainWindow
     private bool _wardrobeBodyCompatOnly;
     private string _wardrobeRaceOverride = string.Empty;
     private string _wardrobeConflictWarning = string.Empty;
+    private WardrobeSlotService.PassiveCheckIssue? _wardrobePassiveIssue;
     private readonly Dictionary<string, float> _cardHoverT = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _cardImageIndex = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _wardrobeFrameUtc = DateTime.UtcNow;
@@ -1536,6 +1537,29 @@ public sealed partial class MainWindow
             ImGui.Dummy(new Vector2(1f, 0f));
         }
 
+        // 被动排查提醒（缺基础素体 / 未开动态提权导致多素体或 Mod 覆盖冲突）
+        if (_wardrobePassiveIssue != null)
+        {
+            ImGui.PushTextWrapPos(0f);
+            ImGui.TextColored(UiTheme.Amber, "[排查] " + _wardrobePassiveIssue.Message);
+            ImGui.PopTextWrapPos();
+            if (!string.IsNullOrWhiteSpace(_wardrobePassiveIssue.FixLabel))
+            {
+                ImGui.SameLine(0f, 8f);
+                using (UiTheme.PushPillButton(ButtonKind.ChipActive))
+                {
+                    if (ImGui.SmallButton(_wardrobePassiveIssue.FixLabel + "##PassiveFix"))
+                    {
+                        bool fixedOk = _wardrobe.TryApplyPassiveIssueFix(_wardrobePassiveIssue, out var fixFb);
+                        if (fixedOk && _wardrobePassiveIssue.NeedsEnableDynamicPriority) _saveConfig();
+                        _wardrobePassiveIssue = fixedOk ? null : _wardrobePassiveIssue;
+                        SetToast(fixFb, !fixedOk);
+                    }
+                }
+            }
+            ImGui.Dummy(new Vector2(1f, 0f));
+        }
+
         // 紧凑两行操作坞：Row 1 保留「当前穿戴」摘要 + 右侧「职业·种族」；Row 2 常用高频动作（含✦精调与随机）。
         const float dockH = 66f;
         Vector2 dockP0 = ImGui.GetCursorScreenPos();
@@ -1706,6 +1730,7 @@ public sealed partial class MainWindow
             var p = _config.Presets.FirstOrDefault(x => x.Id == id);
             if (p == null) return;
             bool ok = _presetService.ApplyPreset(p, out var fb);
+            _wardrobePassiveIssue = ok ? _wardrobe.DiagnosePassiveIssuesForPreset(p) : null;
             SetToast(ok ? "🎲 随机到套装「" + label + "」" + (string.IsNullOrWhiteSpace(fb) ? string.Empty : "：" + fb) : "随机套用失败：" + fb, !ok);
         }
         else if (_wardrobeCategory == "角色卡")
@@ -2572,6 +2597,7 @@ public sealed partial class MainWindow
         _wardrobeSelectedModDir = mod.DirectoryName;
         bool ok = _wardrobe.ApplyModInScope(mod, scope, _wardrobeCurrentRaceCode, out var feedback, out var conflictWarning);
         _wardrobeConflictWarning = string.IsNullOrWhiteSpace(conflictWarning) ? string.Empty : conflictWarning!.Trim();
+        _wardrobePassiveIssue = ok ? _wardrobe.DiagnosePassiveIssuesForMod(mod, scope) : null;
         string msg = string.IsNullOrWhiteSpace(feedback) ? (ok ? "已应用「" + mod.DisplayName + "」" : "应用「" + mod.DisplayName + "」失败") : feedback;
         if (_wardrobeConflictWarning.Length > 0 && msg.IndexOf(_wardrobeConflictWarning, StringComparison.Ordinal) < 0)
             msg += "（同底模冲突：" + _wardrobeConflictWarning + "）";
@@ -2627,6 +2653,7 @@ public sealed partial class MainWindow
         _wardrobeSelectedModDir = mod.DirectoryName;
         bool ok = _wardrobe.ApplyModInScope(mod, WardrobeApplyScope.Weapon, _wardrobeCurrentRaceCode, out var feedback, out var conflictWarning);
         _wardrobeConflictWarning = string.IsNullOrWhiteSpace(conflictWarning) ? string.Empty : conflictWarning!.Trim();
+        _wardrobePassiveIssue = ok ? _wardrobe.DiagnosePassiveIssuesForMod(mod, WardrobeApplyScope.Weapon) : null;
         string msg = string.IsNullOrWhiteSpace(feedback)
             ? (ok ? "已切换到【" + _wardrobeCurrentJobName + "】并预览「" + mod.DisplayName + "」" : "预览「" + mod.DisplayName + "」失败")
             : feedback;
