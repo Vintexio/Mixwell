@@ -12,7 +12,7 @@ namespace ModAtlas.Services;
 /// <summary>
 /// 只读解析 Penumbra Mod（v4 meta.json 或 v3 default_mod.json + group_*.json）当前生效子选项对应的真实文件路径、
 /// 精确材质变体（vXXXX）以及各部位支持的种族模型（cXXXX）。
-/// 绝不修改 D:\pen mod dt 下的任何文件。
+/// 绝不修改用户 Mod 根目录下的任何文件。
 /// </summary>
 public static class ModActivePathResolver
 {

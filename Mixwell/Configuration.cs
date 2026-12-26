@@ -13,7 +13,7 @@ public class Configuration : IPluginConfiguration
     /// <summary>
     /// Penumbra Mod 根目录（默认优先读取 Penumbra IPC，回退到此路径）。
     /// </summary>
-    public string ModRootPath { get; set; } = @"D:\pen mod dt";
+    public string ModRootPath { get; set; } = string.Empty;
 
     /// <summary>
     /// 仅收录 Glamourer 可直接试穿的 Mod（服装/发型/饰品/武器）。
