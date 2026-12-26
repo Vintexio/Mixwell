@@ -316,14 +316,12 @@ public sealed class GearsetSwitcherService : IDisposable
                 {
                     var mgr = RaptureAtkUnitManager.Instance();
                     if (mgr == null) return false;
-                    if (mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
-                    {
-                        // IsUiFlagsSet(UiFlags.Hud) == true 表示 HUD 已被隐藏（可能是玩家自己隐藏的）：不抢占、不标记。
+                    // IsUiFlagsSet(UiFlags.Hud) == true 表示 HUD 当前正在显示；false 表示已被隐藏（不抢占）。
+                    if (!mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
                         return false;
-                    }
-                    mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, true, false, false);
+                    mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, false, false, false);
                     _hudHiddenByMe = true;
-                    _log?.Information("[Mixwell] 抓拍前已自动隐藏游戏 HUD (UiFlags.Hud=true)");
+                    _log?.Information("[Mixwell] 抓拍前已自动隐藏游戏 HUD (UiFlags.Hud=false)");
                     return true;
                 }
             }
@@ -350,8 +348,8 @@ public sealed class GearsetSwitcherService : IDisposable
                     var mgr = RaptureAtkUnitManager.Instance();
                     // 原生管理器暂不可用（例如读图/登录中）时保留标记，下次 RestoreHud/Dispose 再补一次恢复。
                     if (mgr == null) return;
-                    if (mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
-                        mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, false, false, false);
+                    if (!mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
+                        mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, true, false, false);
                     _hudHiddenByMe = false;
                     _log?.Information("[Mixwell] 抓拍结束已恢复游戏 HUD");
                 }

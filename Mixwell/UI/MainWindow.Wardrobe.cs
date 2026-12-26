@@ -110,7 +110,7 @@ public sealed partial class MainWindow
         {
             try { _manualCaptureHidHud = _gearsetSwitcher.EnsureHudHidden(); } catch { _manualCaptureHidHud = false; }
         }
-        _manualCaptureAtUtc = DateTime.UtcNow.AddMilliseconds(90);
+        _manualCaptureAtUtc = DateTime.UtcNow.AddMilliseconds(200);
         _manualCapturePending = true;
     }
 

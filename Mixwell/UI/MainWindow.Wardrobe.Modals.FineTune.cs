@@ -1006,6 +1006,20 @@ public sealed partial class MainWindow
     private void ResetGlamourerPickerSelections()
     {
         _glamourerPickerSelections.Clear();
+        var choice = _presetService.PendingGlamourerChoice;
+        if (choice == null) return;
+        var preset = _config.Presets?.FirstOrDefault(p => p != null && string.Equals(p.Id, choice.PresetId, StringComparison.OrdinalIgnoreCase));
+        var storedDirs = preset?.IsUserConfirmedMods == true && preset.EnabledMods != null
+            ? new HashSet<string>(preset.EnabledMods.Where(e => e != null && !string.IsNullOrWhiteSpace(e.ModDir)).Select(e => e.ModDir), StringComparer.OrdinalIgnoreCase)
+            : null;
+        for (int s = 0; s < choice.AmbiguousSlots.Count; s++)
+        {
+            var slot = choice.AmbiguousSlots[s];
+            ModEntry? pre = storedDirs != null
+                ? slot.Candidates.FirstOrDefault(c => storedDirs.Contains(c.DirectoryName))
+                : null;
+            if (pre != null) _glamourerPickerSelections[s] = pre;
+        }
     }
 
     private void DrawGlamourerAmbiguousPickerPopup()
@@ -1063,7 +1077,7 @@ public sealed partial class MainWindow
                                 if (ImGui.Selectable($"{label}##cand_{s}_{cand.DirectoryName}", isSel))
                                 {
                                     _glamourerPickerSelections[s] = cand;
-                                    _presetService.PreviewGlamourerCandidate(cand, picked);
+                                    _presetService.PreviewGlamourerCandidate(choice.PresetId, cand, picked, slot.Candidates);
                                 }
                             }
                             ImGui.Dummy(new Vector2(1f, 6f));

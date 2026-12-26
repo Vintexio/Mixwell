@@ -809,6 +809,21 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
         try { value = token.Value<bool>(); return true; } catch { return false; }
     }
 
+    /// <summary>Glamourer 原生「空槽（Nothing）」ItemId：真正清空该部位，不会触发替换了皇帝的新衣的披肩/饰品 Mod。</summary>
+    public static ulong GetNothingItemId(EquipSlot slot) => slot switch
+    {
+        EquipSlot.Head => 4294967164UL,
+        EquipSlot.Body => 4294967163UL,
+        EquipSlot.Hands => 4294967162UL,
+        EquipSlot.Legs => 4294967160UL,
+        EquipSlot.Feet => 4294967159UL,
+        EquipSlot.Ears => 4294967158UL,
+        EquipSlot.Neck => 4294967157UL,
+        EquipSlot.Wrists => 4294967156UL,
+        EquipSlot.RFinger or EquipSlot.LFinger => 4294967155UL,
+        _ => 0UL,
+    };
+
     /// <summary>皇帝的新衣原版道具 ID；武器无对应隐藏道具返回 0。</summary>
     public static uint GetEmperorItemId(EquipSlot slot) => slot switch
     {
@@ -824,19 +839,32 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
         _ => 0u,
     };
 
-    /// <summary>一键隐藏部位（皇帝的新衣）：SetItem 写入对应原版道具 ID。</summary>
+    /// <summary>一键隐藏/卸下部位：优先写入 Glamourer 原生空槽 Nothing（避免命中替换了皇帝的新衣的披肩/饰品 Mod），不支持时回退皇帝的新衣。</summary>
     public bool TryHideEquipmentSlot(EquipSlot slot, int objectIndex = 0)
     {
-        var itemId = GetEmperorItemId(slot);
-        if (itemId == 0 || !TryMapEquipSlot(slot, out var apiSlot, out _))
+        if (!TryMapEquipSlot(slot, out var apiSlot, out _))
         {
-            _log.Warning($"[Mixwell] 该部位不支持皇帝的新衣：{slot}");
+            _log.Warning($"[Mixwell] 该部位不支持隐藏/卸下：{slot}");
+            return false;
+        }
+        var nothingId = GetNothingItemId(slot);
+        var emperorId = GetEmperorItemId(slot);
+        if (nothingId == 0 && emperorId == 0)
+        {
+            _log.Warning($"[Mixwell] 该部位不支持隐藏/卸下：{slot}");
             return false;
         }
         if (!IsAvailable) return false;
         try
         {
-            var ec = _setItem.Invoke(objectIndex, apiSlot, itemId, DefaultStains, LockKey, ApplyFlag.Once);
+            if (nothingId != 0)
+            {
+                var ecNothing = _setItem.Invoke(objectIndex, apiSlot, nothingId, DefaultStains, LockKey, ApplyFlag.Once);
+                if (ecNothing == GlamourerApiEc.Success) return true;
+                _log.Debug($"[Mixwell] Glamourer 空槽卸载 {slot} 返回 {ecNothing}，回退皇帝的新衣");
+            }
+            if (emperorId == 0) return false;
+            var ec = _setItem.Invoke(objectIndex, apiSlot, emperorId, DefaultStains, LockKey, ApplyFlag.Once);
             if (ec != GlamourerApiEc.Success)
             {
                 _log.Warning($"[Mixwell] Glamourer 隐藏部位 {slot} 返回 {ec} (objectIndex={objectIndex})");
@@ -1084,8 +1112,8 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
                 ulong itemId = 0;
                 if (idToken.Type == JTokenType.Integer) itemId = idToken.Value<ulong>();
                 else ulong.TryParse(idToken.ToString(), out itemId);
-                // 跳过空槽与皇帝的新衣 (10032..10036, 9292..9295)
-                if (itemId > 0 && !(itemId is >= 10032 and <= 10036) && !(itemId is >= 9292 and <= 9295))
+                // 跳过空槽（Glamourer Nothing >= 4294960000）与皇帝的新衣 (10032..10036, 9292..9295)
+                if (itemId > 0 && itemId < 4294960000UL && !(itemId is >= 10032 and <= 10036) && !(itemId is >= 9292 and <= 9295))
                     itemIds.Add(itemId);
             }
         }

@@ -190,10 +190,10 @@ public sealed class PresetService : IDisposable
         _config.Presets.Insert(0, preset);
         _saveConfig();
 
-        // 120ms 隐藏窗口与游戏 HUD 再截图，避免把衣橱按钮与热键栏拍进封面。
+        // 200ms 隐藏窗口与游戏 HUD 再截图，避免把衣橱按钮与热键栏拍进封面。
         EnsureCaptureHudHidden();
         _capturePresetId = preset.Id;
-        _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(120);
+        _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(200);
         feedback = $"已保存「{preset.Name}」（{preset.EnabledMods.Count} 个关键 Mod），正在准备拍全身封面…";
         Notify(feedback, false);
         return preset;
@@ -205,7 +205,7 @@ public sealed class PresetService : IDisposable
         if (_autoCapture.IsRunning) { feedback = "正在自动拍图，请稍后再重拍整套封面。"; return false; }
         EnsureCaptureHudHidden();
         _capturePresetId = preset.Id;
-        _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(120);
+        _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(200);
         _previewCache.ClearMemoryCache();
         feedback = $"正在为「{preset.Name}」重拍全身封面…";
         Notify(feedback, false);
@@ -288,12 +288,31 @@ public sealed class PresetService : IDisposable
         return true;
     }
 
-    public bool PreviewGlamourerCandidate(ModEntry candidate, ModEntry? previousInSlot)
+    public bool PreviewGlamourerCandidate(string presetId, ModEntry candidate, ModEntry? previousInSlot, IReadOnlyList<ModEntry>? slotCandidates = null)
     {
         var colId = _indexService.CurrentCollectionId;
         if (colId == Guid.Empty) return false;
 
-        if (previousInSlot != null && !string.Equals(previousInSlot.DirectoryName, candidate.DirectoryName, StringComparison.OrdinalIgnoreCase))
+        // 先把同槽位其他候选（含上次试穿的或先前预设开启的）恢复/关闭，确保对比清晰不叠层。
+        if (slotCandidates != null)
+        {
+            foreach (var other in slotCandidates)
+            {
+                if (other == null || string.IsNullOrWhiteSpace(other.DirectoryName)) continue;
+                if (string.Equals(other.DirectoryName, candidate.DirectoryName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (_originalMods.TryGetValue(other.DirectoryName, out var backup))
+                {
+                    _modSource.TrySetModEnabled(colId, other.DirectoryName, backup.Enabled);
+                    _modSource.TrySetModPriority(colId, other.DirectoryName, backup.Priority);
+                }
+                else if (other.IsEnabled)
+                {
+                    _originalMods[other.DirectoryName] = new ModStateBackup { Enabled = true, Priority = other.Priority };
+                    _modSource.TrySetModEnabled(colId, other.DirectoryName, false);
+                }
+            }
+        }
+        else if (previousInSlot != null && !string.Equals(previousInSlot.DirectoryName, candidate.DirectoryName, StringComparison.OrdinalIgnoreCase))
         {
             if (_originalMods.TryGetValue(previousInSlot.DirectoryName, out var prevBackup))
             {
@@ -306,11 +325,16 @@ public sealed class PresetService : IDisposable
             }
         }
 
-        if (!_originalMods.ContainsKey(candidate.DirectoryName)
-            && _modSource.TryGetModSettings(colId, candidate.DirectoryName, out var en, out var pr, out var settings))
-        {
-            _originalMods[candidate.DirectoryName] = new ModStateBackup { Enabled = en, Priority = pr, Settings = CloneSettings(settings) };
-        }
+        var liveSettings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        bool hasLive = _modSource.TryGetModSettings(colId, candidate.DirectoryName, out var en, out var pr, out var rawSettings);
+        if (hasLive && rawSettings != null) liveSettings = CloneSettings(rawSettings);
+        if (hasLive && !_originalMods.ContainsKey(candidate.DirectoryName))
+            _originalMods[candidate.DirectoryName] = new ModStateBackup { Enabled = en, Priority = pr, Settings = CloneSettings(liveSettings) };
+
+        // 若候选 Mod 的子选项全空/未配置，自动补全默认有效选项，避免启用后仍显示原版。
+        string? raceCode = null;
+        try { raceCode = RaceCatalog.GetCurrentRaceCode(_appearance, _objectTable); } catch { }
+        var plan = ModActivePathResolver.Resolve(candidate, _indexService.LuminaCatalog, liveSettings, raceCode);
 
         int maxPriority = 0;
         foreach (var m in _indexService.GetSnapshot())
@@ -318,11 +342,34 @@ public sealed class PresetService : IDisposable
             if (m != null && m.IsEnabled && m.Priority > maxPriority)
                 maxPriority = m.Priority;
         }
+        if (slotCandidates != null)
+        {
+            foreach (var c in slotCandidates)
+            {
+                if (c != null && c.Priority > maxPriority)
+                    maxPriority = c.Priority;
+            }
+        }
         int elevated = Math.Max(100, Math.Max(candidate.Priority, maxPriority + 20));
         bool ok = _modSource.TrySetModEnabled(colId, candidate.DirectoryName, true);
         if (!_modSource.TrySetModPriority(colId, candidate.DirectoryName, elevated)) ok = false;
+        foreach (var (group, options) in plan.EffectiveSettings)
+        {
+            if (options != null && options.Count > 0)
+                _modSource.TrySetModSettings(colId, candidate.DirectoryName, group, options);
+        }
+
         _modSource.RedrawSelf();
         _indexService.RefreshLivePenumbraStatesAndConflicts();
+
+        var preset = _config.Presets?.FirstOrDefault(p => p != null && string.Equals(p.Id, presetId, StringComparison.OrdinalIgnoreCase));
+        if (preset != null && !string.IsNullOrWhiteSpace(preset.GlamourerStateBase64))
+        {
+            _pendingApplyBase64 = preset.GlamourerStateBase64;
+            _pendingApplyAtUtc = DateTime.UtcNow.AddMilliseconds(GlamourerReapplyDelayMs);
+            _pendingIncludeWeapon = preset.IncludeWeapon;
+            _pendingApplyObjectIndex = 0;
+        }
         return ok;
     }
 

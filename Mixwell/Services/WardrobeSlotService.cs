@@ -279,6 +279,30 @@ public sealed partial class WardrobeSlotService : IDisposable
         _simpleHeels.TryClearLocalHeelOverride();
     }
 
+    public void ClearTemporaryEquipmentKeepHair()
+    {
+        if (_activeTempMods.Count == 0) return;
+        var hairDir = _activeTempMods.TryGetValue(WardrobeApplyScope.Hair, out var h) ? h : null;
+        var toRemove = _activeTempMods
+            .Where(kv => kv.Key != WardrobeApplyScope.Hair && kv.Key != WardrobeApplyScope.Weapon)
+            .Select(kv => kv.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(d => !string.Equals(d, hairDir, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var colId = _modSource.GetCurrentCollection()?.Id ?? Guid.Empty;
+        foreach (var dir in toRemove)
+        {
+            _modSource.TryRemoveTemporaryModOnPlayer(dir);
+            if (colId != Guid.Empty && _beforeWardrobeMods.TryGetValue(dir, out var prev) && !prev.Enabled)
+            {
+                _modSource.TrySetModEnabled(colId, dir, false);
+                _beforeWardrobeMods.Remove(dir);
+            }
+        }
+        foreach (var key in _activeTempMods.Keys.Where(k => k != WardrobeApplyScope.Hair && k != WardrobeApplyScope.Weapon).ToList())
+            _activeTempMods.Remove(key);
+    }
+
     /// <summary>实时更新子选项：同步写入 Penumbra 合集与当前 Mixwell 临时层，并按新生效变体重穿，避免改完子选项被临时层盖回原样。</summary>
     public bool UpdateActiveTemporarySubOption(ModEntry mod, string groupName, string optionName, string? currentRaceCode, out string feedback)
     {
@@ -389,7 +413,12 @@ public sealed partial class WardrobeSlotService : IDisposable
     {
         var old = new Dictionary<WardrobeApplyScope, string>(_activeTempMods);
         var desired = new Dictionary<WardrobeApplyScope, string>(_activeTempMods);
-        if (scope == WardrobeApplyScope.OutfitSet) desired.Clear(); // 整套接管，先清掉逐件叠加项
+        if (scope == WardrobeApplyScope.OutfitSet)
+        {
+            // 整套接管：清掉其他装备/饰品临时层，但保留发型与武器临时层（不影响发型效果）
+            foreach (var key in desired.Keys.Where(k => k != WardrobeApplyScope.Hair && k != WardrobeApplyScope.Weapon).ToList())
+                desired.Remove(key);
+        }
         else desired.Remove(WardrobeApplyScope.OutfitSet);          // 单部位盖过整套临时层，保留其他散件
 
         desired[scope] = mod.DirectoryName;
@@ -476,6 +505,7 @@ public sealed partial class WardrobeSlotService : IDisposable
         if (!_appearance.IsAvailable) { detail = "Glamourer 不可用，仅有临时贴图生效"; return default; }
 
         var itemsToEquip = activeItemsOverride ?? (IReadOnlyList<VanillaItemRef>?)mod.VanillaItems;
+        var equippedCategories = new HashSet<byte>();
         if (scope != WardrobeApplyScope.Hair && itemsToEquip != null)
         {
             var seenItems = new HashSet<(ulong ItemId, byte Slot)>();
@@ -485,9 +515,34 @@ public sealed partial class WardrobeSlotService : IDisposable
                 if (!IsEquipmentSlotAllowed(scope, item.EquipSlotCategory)) continue;
                 if (!seenItems.Add((item.ItemId, item.EquipSlotCategory))) continue;
                 attemptedEquipment++;
-                if (_appearance.EquipItemOnPlayer(item.ItemId, item.EquipSlotCategory)) equipped++;
+                if (_appearance.EquipItemOnPlayer(item.ItemId, item.EquipSlotCategory))
+                {
+                    equipped++;
+                    equippedCategories.Add(item.EquipSlotCategory);
+                }
                 else failedEquipment++;
             }
+        }
+
+        // 点击「套装」且该套装有实际穿戴装备时，自动卸下（皇帝的新衣隐藏）未被本套装覆盖的其他服装/饰品部位，
+        // 避免上一套留下的帽子、手套、项链、下装残留穿模；发型与武器不受影响。
+        if (scope == WardrobeApplyScope.OutfitSet && attemptedEquipment > 0)
+        {
+            if (!equippedCategories.Contains(3)) _appearance.TryHideEquipmentSlot(EquipSlot.Head);
+            if (!equippedCategories.Contains(4)) _appearance.TryHideEquipmentSlot(EquipSlot.Body);
+            if (!equippedCategories.Contains(5)) _appearance.TryHideEquipmentSlot(EquipSlot.Hands);
+            if (!equippedCategories.Contains(7)) _appearance.TryHideEquipmentSlot(EquipSlot.Legs);
+            if (!equippedCategories.Contains(8)) _appearance.TryHideEquipmentSlot(EquipSlot.Feet);
+            if (!equippedCategories.Contains(9)) _appearance.TryHideEquipmentSlot(EquipSlot.Ears);
+            if (!equippedCategories.Contains(10)) _appearance.TryHideEquipmentSlot(EquipSlot.Neck);
+            if (!equippedCategories.Contains(11)) _appearance.TryHideEquipmentSlot(EquipSlot.Wrists);
+            if (!equippedCategories.Contains(12))
+            {
+                _appearance.TryHideEquipmentSlot(EquipSlot.RFinger);
+                _appearance.TryHideEquipmentSlot(EquipSlot.LFinger);
+            }
+            // 同时摘下 7.0 面饰/眼镜槽（很多披肩/翅膀/挂件 Mod 挂在 Bonus.Glasses 上），避免残留穿模。
+            _appearance.TrySetGlasses(0);
         }
 
         bool hairAttempted = false, hairApplied = false;

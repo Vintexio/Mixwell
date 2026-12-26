@@ -321,6 +321,7 @@ public sealed partial class MainWindow
     {
         _wardrobeSelectedPresetId = p.Id;
         _wardrobeConflictWarning = string.Empty;
+        _wardrobe.ClearTemporaryEquipmentKeepHair();
         bool ok = _presetService.ApplyPreset(p, out var fb);
         _wardrobePassiveIssue = ok ? _wardrobe.DiagnosePassiveIssuesForPreset(p) : null;
         SetToast(string.IsNullOrWhiteSpace(fb) ? (ok ? "已换上套装「" + p.Name + "」" : "换装失败") : fb, !ok);
