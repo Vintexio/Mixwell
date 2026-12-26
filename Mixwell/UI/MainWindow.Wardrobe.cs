@@ -731,6 +731,11 @@ public sealed partial class MainWindow
             _wardrobeCurrentCollectionId = Guid.Empty;
             _wardrobeCurrentCollectionName = string.Empty;
         }
+        try
+        {
+            _wardrobePassiveIssue = _wardrobe.DiagnoseCurrentEnabledClothingIssues();
+        }
+        catch { /* 忽略被动诊断异常 */ }
     }
 
     private void DrawWardrobeCollectionPopup()
@@ -1543,21 +1548,27 @@ public sealed partial class MainWindow
             ImGui.PushTextWrapPos(0f);
             ImGui.TextColored(UiTheme.Amber, "[排查] " + _wardrobePassiveIssue.Message);
             ImGui.PopTextWrapPos();
-            if (!string.IsNullOrWhiteSpace(_wardrobePassiveIssue.FixLabel))
+            bool hasFix = !string.IsNullOrWhiteSpace(_wardrobePassiveIssue.FixLabel);
+            if (hasFix)
             {
-                ImGui.SameLine(0f, 8f);
                 using (UiTheme.PushPillButton(ButtonKind.ChipActive))
                 {
                     if (ImGui.SmallButton(_wardrobePassiveIssue.FixLabel + "##PassiveFix"))
                     {
                         bool fixedOk = _wardrobe.TryApplyPassiveIssueFix(_wardrobePassiveIssue, out var fixFb);
                         if (fixedOk && _wardrobePassiveIssue.NeedsEnableDynamicPriority) _saveConfig();
-                        _wardrobePassiveIssue = fixedOk ? null : _wardrobePassiveIssue;
+                        _wardrobePassiveIssue = fixedOk ? _wardrobe.DiagnoseCurrentEnabledClothingIssues() : _wardrobePassiveIssue;
                         SetToast(fixFb, !fixedOk);
                     }
                 }
+                ImGui.SameLine(0f, 6f);
             }
-            ImGui.Dummy(new Vector2(1f, 0f));
+            using (UiTheme.PushPillButton(ButtonKind.Chip))
+            {
+                if (ImGui.SmallButton("忽略##PassiveDismiss"))
+                    _wardrobePassiveIssue = null;
+            }
+            ImGui.Dummy(new Vector2(1f, 2f));
         }
 
         // 紧凑两行操作坞：Row 1 保留「当前穿戴」摘要 + 右侧「职业·种族」；Row 2 常用高频动作（含✦精调与随机）。

@@ -1654,10 +1654,22 @@ public sealed class WardrobeSlotService : IDisposable
         return DiagnosePassiveIssuesCore(new[] { mod });
     }
 
+    public PassiveCheckIssue? DiagnoseCurrentEnabledClothingIssues()
+    {
+        var snapshot = _indexService.GetAllEntriesSnapshot();
+        if (snapshot == null || snapshot.Count == 0) return null;
+        var activeTempDirs = new HashSet<string>(_activeTempMods.Values, StringComparer.OrdinalIgnoreCase);
+        var enabledClothing = snapshot
+            .Where(m => m != null && !m.IsBaseBodyMod && IsClothingRelatedMod(m)
+                        && (m.IsEnabled || activeTempDirs.Contains(m.DirectoryName)))
+            .ToList();
+        return DiagnosePassiveIssuesCore(enabledClothing);
+    }
+
     public PassiveCheckIssue? DiagnosePassiveIssuesForPreset(ModPreset? preset)
     {
         if (preset == null) return null;
-        var snapshot = _indexService.GetSnapshot();
+        var snapshot = _indexService.GetAllEntriesSnapshot();
         if (snapshot == null || snapshot.Count == 0) return null;
 
         var targetMods = new List<ModEntry>();
@@ -1722,7 +1734,8 @@ public sealed class WardrobeSlotService : IDisposable
 
     private PassiveCheckIssue? DiagnosePassiveIssuesCore(IEnumerable<ModEntry> targetMods)
     {
-        var snapshot = _indexService.GetSnapshot();
+        // 必须读取全库快照（包含纯底层素体 Mod），不能受「仅收录可试穿」显示开关过滤！
+        var snapshot = _indexService.GetAllEntriesSnapshot();
         if (snapshot == null || snapshot.Count == 0) return null;
 
         var activeTempDirs = new HashSet<string>(_activeTempMods.Values, StringComparer.OrdinalIgnoreCase);
@@ -1750,10 +1763,13 @@ public sealed class WardrobeSlotService : IDisposable
                 string.Equals(b.BodyFamily, m.BodyFamily, StringComparison.OrdinalIgnoreCase));
             if (hasMatchingBase) continue;
 
+            // 先找严格 IsBaseBodyMod，找不到再兜底找含该素体族名且含 body/base/素体关键词的 Mod
             var candidate = snapshot
-                .Where(b => b != null && b.IsBaseBodyMod
-                            && string.Equals(b.BodyFamily, m.BodyFamily, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(b => b.DisplayName.Contains("Base", StringComparison.OrdinalIgnoreCase)
+                .Where(b => b != null
+                            && string.Equals(b.BodyFamily, m.BodyFamily, StringComparison.OrdinalIgnoreCase)
+                            && (b.IsBaseBodyMod || LooksLikeBodyPack(b)))
+                .OrderByDescending(b => b.IsBaseBodyMod ? 1 : 0)
+                .ThenByDescending(b => b.DisplayName.Contains("Base", StringComparison.OrdinalIgnoreCase)
                                      || b.DisplayName.Contains("Body", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenByDescending(b => b.Priority)
                 .FirstOrDefault();
@@ -1778,7 +1794,8 @@ public sealed class WardrobeSlotService : IDisposable
                 .Select(b => b.BodyFamily)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Count();
-            bool hasShadowed = targetMods.Any(m => m != null && m.IsShadowedByConflict);
+            bool hasShadowed = targetMods.Any(m => m != null && m.IsShadowedByConflict)
+                               || activeBaseBodies.Any(b => b.IsShadowedByConflict);
             if (distinctBodyFamilies >= 2 || hasShadowed)
             {
                 return new PassiveCheckIssue
@@ -1791,6 +1808,25 @@ public sealed class WardrobeSlotService : IDisposable
         }
 
         return null;
+    }
+
+    private static bool LooksLikeBodyPack(ModEntry mod)
+    {
+        string text = $"{mod.DisplayName} {mod.DirectoryName}";
+        if (text.Contains("body", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("base", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("素体", StringComparison.Ordinal)
+            || text.Contains("底座", StringComparison.Ordinal))
+            return true;
+        if (mod.ReplacedGamePaths != null)
+        {
+            foreach (var p in mod.ReplacedGamePaths)
+            {
+                if (!string.IsNullOrEmpty(p) && p.Contains("/obj/body/", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static bool IsClothingRelatedMod(ModEntry mod)

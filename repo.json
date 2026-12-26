@@ -3,7 +3,7 @@
         "Author":  "Vintexio",
         "Name":  "Mixwell",
         "InternalName":  "Mixwell",
-        "AssemblyVersion":  "0.2.8.0",
+        "AssemblyVersion":  "0.2.8.1",
         "Description":  "Mixwell —— 面向 FF14 国服卫月（Dalamud）的时尚衣橱与混搭管理插件：大库极速索引、Lumina 中文装备自动分类、冲突独占启用；联动 Penumbra 临时层与 Glamourer 整套试穿/染色/批量自动生成封面，支持 SimpleHeels 三级高跟与 Customize+ 体型联动，以及收件箱防呆导入。",
         "Punchline":  "Mixwell · FF14 时尚衣橱与混搭工作台 · 自动分类 · 批量出图",
         "Tags":  [
@@ -24,9 +24,9 @@
         "AcceptsFeedback":  false,
         "IsHide":  false,
         "IsTestingExclusive":  false,
-        "LastUpdate":  1798279833,
-        "DownloadLinkInstall":  "https://github.com/Vintexio/Mixwell/releases/download/v0.2.8.0/Mixwell-v0.2.8.0.zip",
-        "DownloadLinkUpdate":  "https://github.com/Vintexio/Mixwell/releases/download/v0.2.8.0/Mixwell-v0.2.8.0.zip",
-        "DownloadLinkTesting":  "https://github.com/Vintexio/Mixwell/releases/download/v0.2.8.0/Mixwell-v0.2.8.0.zip"
+        "LastUpdate":  1798281269,
+        "DownloadLinkInstall":  "https://github.com/Vintexio/Mixwell/releases/download/v0.2.8.1/Mixwell-v0.2.8.1.zip",
+        "DownloadLinkUpdate":  "https://github.com/Vintexio/Mixwell/releases/download/v0.2.8.1/Mixwell-v0.2.8.1.zip",
+        "DownloadLinkTesting":  "https://github.com/Vintexio/Mixwell/releases/download/v0.2.8.1/Mixwell-v0.2.8.1.zip"
     }
 ]
