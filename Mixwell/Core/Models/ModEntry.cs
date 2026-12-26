@@ -134,6 +134,9 @@ public class ModPreset
     /// <summary>是否从 Glamourer 设计导入（仅增量启用/提权匹配 Mod 并只应用设计中勾选 Apply 的部位，不批量关闭身上其他 Mod）。</summary>
     public bool IsGlamourerImport { get; set; }
 
+    /// <summary>用户已在歧义挑选弹窗中手动确认并写入该预设的精确 Mod 列表；为 true 时直接按 EnabledMods 应用，不再反查猜测。</summary>
+    public bool IsUserConfirmedMods { get; set; }
+
     /// <summary>保存套装时 SimpleHeels 的当前高跟高度（米）；旧预设为空，保持原规则。</summary>
     public float? HeelOffset { get; set; }
 

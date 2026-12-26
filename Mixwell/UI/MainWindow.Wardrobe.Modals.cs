@@ -26,6 +26,9 @@ public sealed partial class MainWindow
     private const string FineTunePopupTitle = "🎨 精调##WardrobeFineTune";
     private const string ImportGlamourerPopupTitle = "导入 Glamourer 设计##WardrobeImportGlamourer";
     private bool _openImportGlamourerPopup;
+    private const string GlamourerPickerPopupTitle = "挑选撞车部位 Mod##WardrobeGlamourerPicker";
+    private bool _openGlamourerPickerPopup;
+    private bool _glamourerPickerOpen;
 
     // ---------- 7 步交互式聚光灯新手引导 ----------
     private const int GuideStepCount = 7;
@@ -136,6 +139,8 @@ public sealed partial class MainWindow
         _openHeelPopup = false;
         _openFineTunePopup = false;
         _openImportGlamourerPopup = false;
+        _openGlamourerPickerPopup = false;
+        _glamourerPickerOpen = false;
         _weaponPromptOpen = false;
         _wardrobeConflictWarning = string.Empty;
         _wardrobePassiveIssue = null;
@@ -278,6 +283,12 @@ public sealed partial class MainWindow
             LoadImportGlamourerDesigns();
             ImGui.OpenPopup(ImportGlamourerPopupTitle);
         }
+        if (_openGlamourerPickerPopup)
+        {
+            _openGlamourerPickerPopup = false;
+            ResetGlamourerPickerSelections();
+            _glamourerPickerOpen = true;
+        }
         if (_openNotePopup) { _openNotePopup = false; _noteFocusPending = true; ImGui.OpenPopup("编辑备注##WardrobeNotePopup"); }
         if (_openCustomTagPopup) { _openCustomTagPopup = false; _customTagFocusPending = true; ImGui.OpenPopup("自定义标签##WardrobeCustomTagPopup"); }
         if (_openRenamePopup) { _openRenamePopup = false; _renameFocus = true; ImGui.OpenPopup("重命名套装##WardrobeRename"); }
@@ -291,6 +302,7 @@ public sealed partial class MainWindow
         DrawHeelPopup();
         DrawFineTunePopup();
         DrawImportGlamourerPopup();
+        DrawGlamourerAmbiguousPickerPopup();
         DrawWornPreviewPopup();
         DrawWeaponCrossJobPopup();
         DrawNotePopup();
@@ -1209,24 +1221,22 @@ public sealed partial class MainWindow
         var card = _wardrobe.SaveCurrentCharacterCard(name, _saveCardNote, _saveCardIncludeHair, null, out var fb,
             customizePlusProfileId: _saveCardCPlusProfileId, customizePlusProfileName: _saveCardCPlusProfileName);
         if (card == null) { _saveCardError = fb; return; }
-        bool captured = false;
-        try
+        _wardrobeSelectedCardId = card.Id;
+        ImGui.CloseCurrentPopup();
+        SetToast(fb + " · 正在隐藏界面与游戏 UI 抓拍封面…");
+        ScheduleCleanManualCapture(CardPreviewKey(card.Id), "角色卡", "角色卡", saved =>
         {
-            captured = _previewCache.TryCaptureGameWindowCenter(CardPreviewKey(card.Id), out var saved);
             var paths = _previewCache.GetPreviewPaths(CardPreviewKey(card.Id));
-            if (paths != null && paths.Count > 0)
+            string? cover = !string.IsNullOrEmpty(saved) ? saved : (paths != null && paths.Count > 0 ? paths[0] : null);
+            if (!string.IsNullOrEmpty(cover))
             {
-                card.CoverImagePath = !string.IsNullOrEmpty(saved) ? saved! : paths[0];
-                captured = true;
+                card.CoverImagePath = cover;
                 _saveConfig();
             }
-        }
-        catch { }
-        _cardImageIndex[CardPreviewKey(card.Id)] = 0;
-        _previewCache.ClearMemoryCache();
-        _wardrobeSelectedCardId = card.Id;
-        SetToast(fb + (captured ? " · 已抓拍封面" : " · 未抓拍到封面：可右键「重拍封面」或「从剪贴板贴图」"), !captured);
-        ImGui.CloseCurrentPopup();
+            _cardImageIndex[CardPreviewKey(card.Id)] = 0;
+            _previewCache.ClearMemoryCache();
+            SetToast(fb + (!string.IsNullOrEmpty(cover) ? " · 已抓拍干净封面" : " · 未抓拍到封面：可右键「重拍封面」或「从剪贴板贴图」"), string.IsNullOrEmpty(cover));
+        });
     }
 
     private void DrawSaveCardPopup()

@@ -159,6 +159,54 @@ public sealed partial class MainWindow
             if (ImGui.Button("导入 Glamourer##openImportGlamourerBtn", new Vector2(0f, 26f))) _openImportGlamourerPopup = true;
         }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("从本机 Glamourer 设计导入为「我的搭配」套装（可搜索、单个或按当前筛选批量导入）");
+
+        var activeGlamourerPreset = string.IsNullOrWhiteSpace(_presetService.ActivePresetId)
+            ? null
+            : _config.Presets.FirstOrDefault(x => x != null && string.Equals(x.Id, _presetService.ActivePresetId, StringComparison.OrdinalIgnoreCase) && _presetService.IsGlamourerImportedPreset(x));
+        if (activeGlamourerPreset != null)
+        {
+            ImGui.SameLine(0f, 8f);
+            using (UiTheme.PushPillButton(ButtonKind.Chip))
+            {
+                if (ImGui.Button("再次挑选 Mod##repickActiveGlamourerBtn", new Vector2(0f, 26f)))
+                {
+                    if (_presetService.BeginRepickGlamourerPreset(activeGlamourerPreset, out var fb))
+                        _openGlamourerPickerPopup = true;
+                    else
+                        SetToast(fb);
+                }
+            }
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip($"选错了或想换一个？重新为当前穿戴的「{activeGlamourerPreset.Name}」挑选同编号 Mod");
+        }
+
+        if (_presetService.PendingGlamourerChoice is { AmbiguousSlots.Count: > 0 } pendingChoice)
+        {
+            ImGui.Dummy(new Vector2(1f, 4f));
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, UiTheme.WithAlpha(UiTheme.Amber, 0.14f));
+            ImGui.BeginChild("##GlamourerAmbiguousBanner", new Vector2(ImGui.GetContentRegionAvail().X, 34f), true, ImGuiWindowFlags.NoScrollbar);
+            try
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextColored(UiTheme.Amber, $"「{pendingChoice.PresetName}」有 {pendingChoice.AmbiguousSlots.Count} 个部位撞车多个 Mod，未盲目开启：");
+                ImGui.SameLine(0f, 8f);
+                using (UiTheme.PushButton(ButtonKind.Primary))
+                {
+                    if (ImGui.Button($"挑选并写入 ({pendingChoice.AmbiguousSlots.Count})##OpenGlamourerPicker", new Vector2(0f, 24f)))
+                        _openGlamourerPickerPopup = true;
+                }
+                ImGui.SameLine(0f, 6f);
+                using (UiTheme.PushPillButton(ButtonKind.Chip))
+                {
+                    if (ImGui.Button("忽略##DismissGlamourerPicker", new Vector2(0f, 24f)))
+                        _presetService.DismissPendingGlamourerChoice();
+                }
+            }
+            finally
+            {
+                ImGui.EndChild();
+                ImGui.PopStyleColor();
+            }
+        }
         ImGui.Dummy(new Vector2(1f, 6f));
 
         if (items.Count == 0)
@@ -384,6 +432,13 @@ public sealed partial class MainWindow
         }
         ImGui.Separator();
         if (ImGui.MenuItem("穿上这套##ctxPresetApply")) ApplyPresetToSelf(p);
+        if (_presetService.IsGlamourerImportedPreset(p) && ImGui.MenuItem("重新挑选 Mod...##ctxPresetRepickGlamourer"))
+        {
+            if (_presetService.BeginRepickGlamourerPreset(p, out var fb))
+                _openGlamourerPickerPopup = true;
+            else
+                SetToast(fb);
+        }
         var t = GetSelectedTargetInfo();
         if (ImGui.MenuItem(t.Valid ? "应用到当前选中目标：" + t.Name + "（#" + t.ObjectIndex + "）##ctxPresetTarget" : "应用到当前选中目标（他人/宠物）##ctxPresetTarget", string.Empty, false, t.Valid))
             ApplyPresetToSelectedTarget(p);

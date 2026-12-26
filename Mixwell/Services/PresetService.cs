@@ -72,6 +72,8 @@ public sealed class PresetService : IDisposable
     public int NoticeVersion { get; private set; }
 
     private readonly SimpleHeelsAdapter? _simpleHeels;
+    private readonly GearsetSwitcherService? _gearset;
+    private bool _captureHidHud;
 
     public PresetService(
         Configuration config,
@@ -83,7 +85,8 @@ public sealed class PresetService : IDisposable
         IPluginLog log,
         Action saveConfig,
         IObjectTable? objectTable = null,
-        SimpleHeelsAdapter? simpleHeels = null)
+        SimpleHeelsAdapter? simpleHeels = null,
+        GearsetSwitcherService? gearset = null)
     {
         _config = config;
         _modSource = modSource;
@@ -95,6 +98,20 @@ public sealed class PresetService : IDisposable
         _saveConfig = saveConfig;
         _objectTable = objectTable;
         _simpleHeels = simpleHeels;
+        _gearset = gearset;
+    }
+
+    private void EnsureCaptureHudHidden()
+    {
+        if (!_config.AutoHideGameHudOnCapture || _gearset == null || _captureHidHud) return;
+        try { _captureHidHud = _gearset.EnsureHudHidden(); } catch { _captureHidHud = false; }
+    }
+
+    private void RestoreCaptureHudIfNeeded()
+    {
+        if (!_captureHidHud) return;
+        try { _gearset?.RestoreHud(); } catch { }
+        _captureHidHud = false;
     }
 
     public bool IsWearingPreset(string id) => _activePresetId != null && string.Equals(_activePresetId, id, StringComparison.OrdinalIgnoreCase);
@@ -173,7 +190,8 @@ public sealed class PresetService : IDisposable
         _config.Presets.Insert(0, preset);
         _saveConfig();
 
-        // 120ms 隐藏窗口再截图，避免把衣橱按钮拍进封面。
+        // 120ms 隐藏窗口与游戏 HUD 再截图，避免把衣橱按钮与热键栏拍进封面。
+        EnsureCaptureHudHidden();
         _capturePresetId = preset.Id;
         _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(120);
         feedback = $"已保存「{preset.Name}」（{preset.EnabledMods.Count} 个关键 Mod），正在准备拍全身封面…";
@@ -185,6 +203,7 @@ public sealed class PresetService : IDisposable
     {
         if (preset == null || string.IsNullOrWhiteSpace(preset.Id)) { feedback = "找不到这套搭配。"; return false; }
         if (_autoCapture.IsRunning) { feedback = "正在自动拍图，请稍后再重拍整套封面。"; return false; }
+        EnsureCaptureHudHidden();
         _capturePresetId = preset.Id;
         _captureAfterUtc = DateTime.UtcNow.AddMilliseconds(120);
         _previewCache.ClearMemoryCache();
@@ -216,15 +235,167 @@ public sealed class PresetService : IDisposable
     {
         if (preset == null || string.IsNullOrWhiteSpace(preset.GlamourerStateBase64)) return 0;
         var colId = _indexService.CurrentCollectionId;
-        var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId);
+        var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId, strictHighConfidence: false, out _);
         if (resolved.Count == 0) return 0;
         preset.EnabledMods = resolved;
         return resolved.Count;
     }
 
-    private List<PresetModState> ResolvePresetModsFromGlamourerDesign(string? presetName, string? stateBase64, Guid colId)
+    public sealed class GlamourerAmbiguousSlot
+    {
+        public string SlotLabel { get; init; } = string.Empty;
+        public List<ModEntry> Candidates { get; init; } = new();
+    }
+
+    public sealed class GlamourerPendingChoice
+    {
+        public string PresetId { get; init; } = string.Empty;
+        public string PresetName { get; init; } = string.Empty;
+        public List<PresetModState> ResolvedTargets { get; init; } = new();
+        public List<GlamourerAmbiguousSlot> AmbiguousSlots { get; init; } = new();
+    }
+
+    public GlamourerPendingChoice? PendingGlamourerChoice { get; private set; }
+
+    public void DismissPendingGlamourerChoice() => PendingGlamourerChoice = null;
+
+    public bool IsGlamourerImportedPreset(ModPreset? preset)
+        => preset != null && (preset.IsGlamourerImport
+            || (string.IsNullOrWhiteSpace(preset.CollectionName) && _appearance.IsGlamourerDesignBase64(preset.GlamourerStateBase64)));
+
+    public bool BeginRepickGlamourerPreset(ModPreset preset, out string feedback)
+    {
+        if (!IsGlamourerImportedPreset(preset))
+        {
+            feedback = "这套不是从 Glamourer 导入的预设。";
+            return false;
+        }
+        var colId = _indexService.CurrentCollectionId;
+        var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId, strictHighConfidence: true, out var ambiguous, forceAllMultiCandidates: true);
+        if (ambiguous.Count == 0)
+        {
+            feedback = $"「{preset.Name}」没有存在多个同编号撞车的部位，无需挑选。";
+            return false;
+        }
+        PendingGlamourerChoice = new GlamourerPendingChoice
+        {
+            PresetId = preset.Id,
+            PresetName = preset.Name,
+            ResolvedTargets = resolved,
+            AmbiguousSlots = ambiguous,
+        };
+        feedback = $"已打开「{preset.Name}」的 Mod 挑选窗口（{ambiguous.Count} 个部位）。";
+        return true;
+    }
+
+    public bool PreviewGlamourerCandidate(ModEntry candidate, ModEntry? previousInSlot)
+    {
+        var colId = _indexService.CurrentCollectionId;
+        if (colId == Guid.Empty) return false;
+
+        if (previousInSlot != null && !string.Equals(previousInSlot.DirectoryName, candidate.DirectoryName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_originalMods.TryGetValue(previousInSlot.DirectoryName, out var prevBackup))
+            {
+                _modSource.TrySetModEnabled(colId, previousInSlot.DirectoryName, prevBackup.Enabled);
+                _modSource.TrySetModPriority(colId, previousInSlot.DirectoryName, prevBackup.Priority);
+            }
+            else
+            {
+                _modSource.TrySetModEnabled(colId, previousInSlot.DirectoryName, false);
+            }
+        }
+
+        if (!_originalMods.ContainsKey(candidate.DirectoryName)
+            && _modSource.TryGetModSettings(colId, candidate.DirectoryName, out var en, out var pr, out var settings))
+        {
+            _originalMods[candidate.DirectoryName] = new ModStateBackup { Enabled = en, Priority = pr, Settings = CloneSettings(settings) };
+        }
+
+        int maxPriority = 0;
+        foreach (var m in _indexService.GetSnapshot())
+        {
+            if (m != null && m.IsEnabled && m.Priority > maxPriority)
+                maxPriority = m.Priority;
+        }
+        int elevated = Math.Max(100, Math.Max(candidate.Priority, maxPriority + 20));
+        bool ok = _modSource.TrySetModEnabled(colId, candidate.DirectoryName, true);
+        if (!_modSource.TrySetModPriority(colId, candidate.DirectoryName, elevated)) ok = false;
+        _modSource.RedrawSelf();
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        return ok;
+    }
+
+    public bool ConfirmGlamourerChoice(string presetId, IReadOnlyList<ModEntry> selectedMods, out string feedback)
+    {
+        var preset = _config.Presets?.FirstOrDefault(p => p != null && string.Equals(p.Id, presetId, StringComparison.OrdinalIgnoreCase));
+        if (preset == null)
+        {
+            feedback = "找不到对应的预设，写入失败。";
+            return false;
+        }
+
+        var colId = _indexService.CurrentCollectionId;
+        int maxPriority = 0;
+        foreach (var m in _indexService.GetSnapshot())
+        {
+            if (m != null && m.IsEnabled && m.Priority > maxPriority)
+                maxPriority = m.Priority;
+        }
+        int elevatedPriority = Math.Max(100, maxPriority + 20);
+
+        var finalMods = new List<PresetModState>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (PendingGlamourerChoice != null && string.Equals(PendingGlamourerChoice.PresetId, preset.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var r in PendingGlamourerChoice.ResolvedTargets)
+            {
+                if (r != null && !string.IsNullOrWhiteSpace(r.ModDir) && seen.Add(r.ModDir))
+                    finalMods.Add(r);
+            }
+        }
+
+        foreach (var mod in selectedMods)
+        {
+            if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) continue;
+            if (!seen.Add(mod.DirectoryName)) continue;
+
+            Dictionary<string, List<string>> settings = new(StringComparer.OrdinalIgnoreCase);
+            if (colId != Guid.Empty && _modSource.TryGetModSettings(colId, mod.DirectoryName, out _, out _, out var liveSettings) && liveSettings != null)
+                settings = CloneSettings(liveSettings);
+
+            finalMods.Add(new PresetModState
+            {
+                ModDir = mod.DirectoryName,
+                DisplayName = mod.DisplayName ?? string.Empty,
+                Enabled = true,
+                Priority = Math.Max(mod.Priority, elevatedPriority),
+                Settings = settings,
+            });
+        }
+
+        preset.EnabledMods = finalMods;
+        preset.IsGlamourerImport = true;
+        preset.IsUserConfirmedMods = true;
+        PendingGlamourerChoice = null;
+        _saveConfig();
+
+        feedback = $"已将 {finalMods.Count} 个精确 Mod 写入「{preset.Name}」，下次切装直接生效。";
+        Notify(feedback, false);
+        return true;
+    }
+
+    private List<PresetModState> ResolvePresetModsFromGlamourerDesign(
+        string? presetName,
+        string? stateBase64,
+        Guid colId,
+        bool strictHighConfidence,
+        out List<GlamourerAmbiguousSlot> ambiguousSlots,
+        bool forceAllMultiCandidates = false)
     {
         var result = new List<PresetModState>();
+        ambiguousSlots = new List<GlamourerAmbiguousSlot>();
         if (!_appearance.TryExtractDesignRequirements(stateBase64, out var itemIds, out var hairId, out var raceCode))
             return result;
 
@@ -240,15 +411,42 @@ public sealed class PresetService : IDisposable
         int elevatedPriority = Math.Max(100, maxPriority + 20);
         var chosenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        ModEntry? PickBestCandidate(IEnumerable<ModEntry> candidates)
+        bool MatchesPresetName(ModEntry m, string? pName)
         {
-            return candidates
-                .OrderByDescending(m => m.IsEnabled ? 1 : 0)
-                .ThenByDescending(m => !string.IsNullOrWhiteSpace(presetName)
-                    && (presetName.Contains(m.DisplayName, StringComparison.OrdinalIgnoreCase)
-                        || m.DisplayName.Contains(presetName, StringComparison.OrdinalIgnoreCase)) ? 1 : 0)
-                .ThenByDescending(m => m.Priority)
-                .FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(pName)) return false;
+            var dn = (m.DisplayName ?? string.Empty).Trim();
+            if (dn.Length >= 2 && (pName.Contains(dn, StringComparison.OrdinalIgnoreCase) || dn.Contains(pName, StringComparison.OrdinalIgnoreCase)))
+                return true;
+            var note = _config.ModNotes != null && _config.ModNotes.TryGetValue(m.DirectoryName, out var n) ? (n ?? string.Empty).Trim() : string.Empty;
+            return note.Length >= 2 && (pName.Contains(note, StringComparison.OrdinalIgnoreCase) || note.Contains(pName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        ModEntry? PickHighConfidenceCandidate(IReadOnlyList<ModEntry> candidates, string slotLabel, List<GlamourerAmbiguousSlot> ambiguousOut)
+        {
+            if (candidates.Count == 0) return null;
+
+            if (forceAllMultiCandidates && candidates.Count > 1)
+            {
+                var allSorted = candidates.OrderByDescending(m => m.IsEnabled ? 1 : 0).ThenByDescending(m => m.Priority).ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).Take(25).ToList();
+                ambiguousOut.Add(new GlamourerAmbiguousSlot { SlotLabel = slotLabel, Candidates = allSorted });
+                return null;
+            }
+
+            var enabledMatch = candidates.Where(m => m.IsEnabled).OrderByDescending(m => m.Priority).FirstOrDefault();
+            if (enabledMatch != null) return enabledMatch;
+
+            var nameMatch = candidates.Where(m => MatchesPresetName(m, presetName)).OrderByDescending(m => m.Priority).FirstOrDefault();
+            if (nameMatch != null) return nameMatch;
+
+            if (candidates.Count == 1) return candidates[0];
+
+            if (!strictHighConfidence)
+                return candidates.OrderByDescending(m => m.Priority).FirstOrDefault();
+
+            var sorted = candidates.OrderByDescending(m => m.Priority).ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).Take(25).ToList();
+            if (sorted.Count > 0)
+                ambiguousOut.Add(new GlamourerAmbiguousSlot { SlotLabel = slotLabel, Candidates = sorted });
+            return null;
         }
 
         void AddModIfNew(ModEntry? mod)
@@ -286,15 +484,21 @@ public sealed class PresetService : IDisposable
                     }
                 }
                 return m.HairIds != null && m.HairIds.Contains(hairId);
-            });
-            AddModIfNew(PickBestCandidate(hairCandidates));
+            }).ToList();
+            AddModIfNew(PickHighConfidenceCandidate(hairCandidates, $"发型 #{hairId}", ambiguousSlots));
         }
 
         foreach (var itemId in itemIds)
         {
             var equipCandidates = allMods.Where(m =>
-                m != null && m.VanillaItems != null && m.VanillaItems.Any(v => v != null && v.ItemId == itemId));
-            AddModIfNew(PickBestCandidate(equipCandidates));
+                m != null && m.VanillaItems != null && m.VanillaItems.Any(v => v != null && v.ItemId == itemId)).ToList();
+            var sampleItem = equipCandidates
+                .SelectMany(m => m.VanillaItems ?? Enumerable.Empty<VanillaItemRef>())
+                .FirstOrDefault(v => v != null && v.ItemId == itemId);
+            string slotLabel = sampleItem != null && !string.IsNullOrWhiteSpace(sampleItem.SlotName)
+                ? $"{sampleItem.SlotName}（编号 {itemId}）"
+                : $"装备编号 {itemId}";
+            AddModIfNew(PickHighConfidenceCandidate(equipCandidates, slotLabel, ambiguousSlots));
         }
 
         return result;
@@ -396,9 +600,10 @@ public sealed class PresetService : IDisposable
 
         var targets = new List<PresetModState>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!isGlamourerImport && preset.EnabledMods != null)
+        bool useStoredMods = (!isGlamourerImport || preset.IsUserConfirmedMods) && preset.EnabledMods != null;
+        if (useStoredMods)
         {
-            foreach (var item in preset.EnabledMods)
+            foreach (var item in preset.EnabledMods!)
             {
                 if (item == null || string.IsNullOrWhiteSpace(item.ModDir)) continue;
                 if (!seen.Add(item.ModDir)) continue;
@@ -414,15 +619,25 @@ public sealed class PresetService : IDisposable
         }
 
         bool hasExplicitSnapshot = !isGlamourerImport && targets.Count > 0;
-        if (!hasExplicitSnapshot)
+        var ambiguousSlots = new List<GlamourerAmbiguousSlot>();
+        if (!hasExplicitSnapshot && !(isGlamourerImport && preset.IsUserConfirmedMods && targets.Count > 0))
         {
-            var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId);
+            var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId, strictHighConfidence: true, out ambiguousSlots);
             foreach (var item in resolved)
             {
                 if (!seen.Add(item.ModDir)) continue;
                 targets.Add(item);
             }
         }
+        PendingGlamourerChoice = ambiguousSlots.Count > 0
+            ? new GlamourerPendingChoice
+            {
+                PresetId = preset.Id,
+                PresetName = preset.Name,
+                ResolvedTargets = targets.ToList(),
+                AmbiguousSlots = ambiguousSlots,
+            }
+            : null;
 
         // 首次遇到的目标 Mod（原先是关闭的）也要先备份，之后切到别的套装才能恢复为关闭。
         foreach (var target in targets)
@@ -709,7 +924,10 @@ public sealed class PresetService : IDisposable
             }
         }
         if (string.Equals(_capturePresetId, preset.Id, StringComparison.OrdinalIgnoreCase))
+        {
             _capturePresetId = null;
+            RestoreCaptureHudIfNeeded();
+        }
         _config.Presets.Remove(preset);
         _saveConfig();
         feedback = $"已从我的搭配中删除「{preset.Name}」，Mod 文件未受影响。";
@@ -724,21 +942,28 @@ public sealed class PresetService : IDisposable
         {
             var id = _capturePresetId;
             _capturePresetId = null;
-            var preset = _config.Presets?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
-            if (preset != null)
+            try
             {
-                var key = PreviewKey(id);
-                if (_previewCache.TryCaptureGameWindowCenter(key, out var savedPath) && !string.IsNullOrWhiteSpace(savedPath))
+                var preset = _config.Presets?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (preset != null)
                 {
-                    preset.CoverImagePath = savedPath;
-                    _previewCache.ClearMemoryCache();
-                    _saveConfig();
-                    Notify($"「{preset.Name}」已保存并拍好全身封面，点一下就能穿。", false);
+                    var key = PreviewKey(id);
+                    if (_previewCache.TryCaptureGameWindowCenter(key, out var savedPath) && !string.IsNullOrWhiteSpace(savedPath))
+                    {
+                        preset.CoverImagePath = savedPath;
+                        _previewCache.ClearMemoryCache();
+                        _saveConfig();
+                        Notify($"「{preset.Name}」已保存并拍好全身封面，点一下就能穿。", false);
+                    }
+                    else
+                    {
+                        Notify($"「{preset.Name}」已保存，但这次没有抓到封面；右键卡片可重拍或粘贴图片。", true);
+                    }
                 }
-                else
-                {
-                    Notify($"「{preset.Name}」已保存，但这次没有抓到封面；右键卡片可重拍或粘贴图片。", true);
-                }
+            }
+            finally
+            {
+                RestoreCaptureHudIfNeeded();
             }
         }
 
@@ -875,6 +1100,7 @@ public sealed class PresetService : IDisposable
     public void Dispose()
     {
         _capturePresetId = null;
+        RestoreCaptureHudIfNeeded();
         if (_activePresetId != null || _originalGlamourerBase64 != null)
         {
             RestoreOriginalOutfit(out _);

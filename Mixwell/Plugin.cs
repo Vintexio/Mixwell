@@ -128,7 +128,7 @@ public sealed class Plugin : IDalamudPlugin
         _gearsetSwitcher = new GearsetSwitcherService(objectTable, condition, pluginLog);
         _autoCapture = new AutoCaptureService(_config, _modSource, _appearance, _indexService, _previewCache, pluginLog, SaveConfig, _gearsetSwitcher, objectTable);
         // objectTable 是切职业自动换装（600ms 防抖）的必需依赖，必须作为第 9 个参数传入。
-        _presetService = new PresetService(_config, _modSource, _appearance, _indexService, _previewCache, _autoCapture, pluginLog, SaveConfig, objectTable, _simpleHeels);
+        _presetService = new PresetService(_config, _modSource, _appearance, _indexService, _previewCache, _autoCapture, pluginLog, SaveConfig, objectTable, _simpleHeels, _gearsetSwitcher);
         _wardrobe = new WardrobeSlotService(_config, _modSource, _appearance, _indexService, _autoCapture, pluginLog, SaveConfig, _presetService, objectTable, _simpleHeels, _customizePlus);
         // 切职业自动换装成功后，叠加该职业单独绑定的武器（散件临时层）。
         _presetService.AfterAutoPresetApplied = jobId => _wardrobe.ApplyBoundWeaponForJob(jobId, out _);

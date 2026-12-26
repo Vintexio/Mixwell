@@ -1000,4 +1000,100 @@ public sealed partial class MainWindow
             PopWardrobePopupStyle();
         }
     }
+
+    private readonly Dictionary<int, ModEntry?> _glamourerPickerSelections = new();
+
+    private void ResetGlamourerPickerSelections()
+    {
+        _glamourerPickerSelections.Clear();
+    }
+
+    private void DrawGlamourerAmbiguousPickerPopup()
+    {
+        if (!_glamourerPickerOpen) return;
+        if (_manualCapturePending || _autoCapture.HideUiForCapture || _presetService.HideUiForCapture) return;
+        var choice = _presetService.PendingGlamourerChoice;
+        if (choice == null || choice.AmbiguousSlots.Count == 0) { _glamourerPickerOpen = false; return; }
+
+        PushWardrobePopupStyle(16f, 14f);
+        try
+        {
+            ImGui.SetNextWindowSize(new Vector2(460f, 440f), ImGuiCond.FirstUseEver);
+            if (ImGui.Begin(GlamourerPickerPopupTitle, ref _glamourerPickerOpen, ImGuiWindowFlags.NoCollapse))
+            {
+                try
+                {
+                    ImGui.TextColored(UiTheme.Primary, $"为「{choice.PresetName}」挑选正确 Mod");
+                    ImGui.TextDisabled("可自由拖动本窗口并旋转/缩放游戏镜头观察效果；点击候选立即试穿。");
+                    ImGui.Dummy(new Vector2(1f, 6f));
+
+                    float listH = MathF.Max(160f, ImGui.GetContentRegionAvail().Y - 46f);
+                    ImGui.BeginChild("##GlamourerPickerList", new Vector2(0f, listH), true);
+                    try
+                    {
+                        for (int s = 0; s < choice.AmbiguousSlots.Count; s++)
+                        {
+                            var slot = choice.AmbiguousSlots[s];
+                            _glamourerPickerSelections.TryGetValue(s, out var picked);
+
+                            ImGui.TextColored(UiTheme.Amber, $"{s + 1}. {slot.SlotLabel}");
+                            ImGui.SameLine(0f, 10f);
+                            if (picked != null)
+                            {
+                                ImGui.TextColored(UiTheme.Primary, $"已选：{picked.DisplayName}");
+                                ImGui.SameLine(0f, 8f);
+                                using (UiTheme.PushPillButton(ButtonKind.Chip))
+                                {
+                                    if (ImGui.SmallButton($"清除##clrSlot{s}"))
+                                        _glamourerPickerSelections[s] = null;
+                                }
+                            }
+                            else
+                            {
+                                ImGui.TextDisabled("（未选，保持现状）");
+                            }
+
+                            foreach (var cand in slot.Candidates)
+                            {
+                                bool isSel = picked != null && string.Equals(picked.DirectoryName, cand.DirectoryName, StringComparison.OrdinalIgnoreCase);
+                                string label = cand.DisplayName;
+                                string bodyLabel = !string.IsNullOrWhiteSpace(cand.BodySubType) ? cand.BodySubType : cand.BodyFamily;
+                                if (!string.IsNullOrWhiteSpace(bodyLabel) && !string.Equals(bodyLabel, "Unknown", StringComparison.OrdinalIgnoreCase)) label += $"  [{bodyLabel}]";
+                                if (_config.ModNotes != null && _config.ModNotes.TryGetValue(cand.DirectoryName, out var modNote) && !string.IsNullOrWhiteSpace(modNote)) label += $"  · {modNote}";
+                                if (ImGui.Selectable($"{label}##cand_{s}_{cand.DirectoryName}", isSel))
+                                {
+                                    _glamourerPickerSelections[s] = cand;
+                                    _presetService.PreviewGlamourerCandidate(cand, picked);
+                                }
+                            }
+                            ImGui.Dummy(new Vector2(1f, 6f));
+                        }
+                    }
+                    finally { ImGui.EndChild(); }
+
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    var chosenList = _glamourerPickerSelections.Values.Where(v => v != null).Cast<ModEntry>().ToList();
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if (ImGui.Button($"写入此预设（已选 {chosenList.Count} 项）##ConfirmGlamourerChoice", new Vector2(220f, 32f)))
+                        {
+                            if (_presetService.ConfirmGlamourerChoice(choice.PresetId, chosenList, out string fb))
+                                SetToast(fb);
+                            else
+                                SetToast(fb, true);
+                            _glamourerPickerOpen = false;
+                        }
+                    }
+                    ImGui.SameLine(0f, 10f);
+                    using (UiTheme.PushPillButton(ButtonKind.Chip))
+                    {
+                        if (ImGui.Button("关闭##CancelGlamourerChoice", new Vector2(96f, 32f)))
+                            _glamourerPickerOpen = false;
+                    }
+                }
+                finally { ImGui.End(); }
+            }
+        }
+        finally { PopWardrobePopupStyle(); }
+    }
 }
