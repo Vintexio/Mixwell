@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Windows.Forms;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 using ModAtlas.Core.Interfaces;
@@ -35,6 +38,9 @@ public sealed class SettingsWindow : Window
     private bool _openReportPopup;
     private string _geometryResetNotice = string.Empty;
     private readonly Action? _onResetWindowGeometry;
+    private readonly Func<string?>? _onExportDiagnosticLog;
+    private string _lastExportedLogPath = string.Empty;
+    private string _exportLogNotice = string.Empty;
 
     // Penumbra 集合缓存（仅在打开设置或点击刷新时拉取，绝不每帧 IPC）
     private IReadOnlyList<(Guid Id, string Name)> _collectionCache = Array.Empty<(Guid Id, string Name)>();
@@ -53,7 +59,8 @@ public sealed class SettingsWindow : Window
         AutoCaptureService? autoCapture = null,
         PresetService? presetService = null,
         DynamicPriorityModule? dynamicPriorityModule = null,
-        Action? onResetWindowGeometry = null)
+        Action? onResetWindowGeometry = null,
+        Func<string?>? onExportDiagnosticLog = null)
         : base("Mixwell · 设置###MixwellSettingsWindow")
     {
         _config = config;
@@ -67,6 +74,7 @@ public sealed class SettingsWindow : Window
         _presetService = presetService;
         _dynamicPriorityModule = dynamicPriorityModule;
         _onResetWindowGeometry = onResetWindowGeometry;
+        _onExportDiagnosticLog = onExportDiagnosticLog;
 
         Size = new Vector2(660, 620);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -106,7 +114,7 @@ public sealed class SettingsWindow : Window
 
     public override void Draw()
     {
-        float footerH = 48f;
+        float footerH = 64f;
         float bodyH = MathF.Max(180f, ImGui.GetContentRegionAvail().Y - footerH);
 
         if (ImGui.BeginTabBar("##MixwellSettingsTabs", ImGuiTabBarFlags.None))
@@ -467,7 +475,7 @@ public sealed class SettingsWindow : Window
         float footerAvail = ImGui.GetContentRegionAvail().X;
         using (UiTheme.PushButton(ButtonKind.Amber))
         {
-            if (ImGui.Button("运行全功能自检##RunSelfTest", new Vector2(156f, 28f)))
+            if (ImGui.Button("运行全功能自检##RunSelfTest", new Vector2(196f, 36f)))
             {
                 try
                 {
@@ -485,13 +493,67 @@ public sealed class SettingsWindow : Window
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("执行索引、Penumbra IPC、Glamourer 试穿/还原、截屏和冲突检测全链路自检。");
 
-        ImGui.SameLine();
-        ImGui.AlignTextToFramePadding();
-        var statusSize = ImGui.CalcTextSize(_selfTestStatus);
-        if (statusSize.X > footerAvail - 180f)
-            ImGui.TextColored(UiTheme.WithAlpha(UiTheme.Amber, 0.95f), "自检会真实试穿并自动还原");
+        if (_onExportDiagnosticLog != null)
+        {
+            ImGui.SameLine();
+            using (UiTheme.PushButton(ButtonKind.Secondary))
+            {
+                if (ImGui.Button("导出诊断日志##ExportDiagnosticLog", new Vector2(180f, 36f)))
+                {
+                    try
+                    {
+                        var path = _onExportDiagnosticLog();
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            _lastExportedLogPath = path;
+                            try { Clipboard.SetText(path); } catch { }
+                            _exportLogNotice = $"已导出：{Path.GetFileName(path)}（路径已复制）";
+                        }
+                        else
+                        {
+                            _exportLogNotice = "导出失败：未生成日志文件。";
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _exportLogNotice = $"导出失败：{ex.Message}";
+                    }
+                }
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("导出 Mixwell 配置摘要、联动插件 IPC 状态与 Dalamud 日志到 txt 文件，方便发给作者排查问题。");
+
+            if (!string.IsNullOrEmpty(_lastExportedLogPath) && File.Exists(_lastExportedLogPath))
+            {
+                ImGui.SameLine();
+                using (UiTheme.PushButton(ButtonKind.Chip))
+                {
+                    if (ImGui.Button("打开位置##OpenExportedLogFolder", new Vector2(104f, 36f)))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastExportedLogPath}\"") { UseShellExecute = true });
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrEmpty(_exportLogNotice))
+        {
+            ImGui.TextColored(UiTheme.Emerald, _exportLogNotice);
+        }
         else
-            ImGui.TextDisabled(_selfTestStatus);
+        {
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            var statusSize = ImGui.CalcTextSize(_selfTestStatus);
+            if (statusSize.X > footerAvail - 320f)
+                ImGui.TextColored(UiTheme.WithAlpha(UiTheme.Amber, 0.95f), "自检会真实试穿并自动还原");
+            else
+                ImGui.TextDisabled(_selfTestStatus);
+        }
 
         if (_lastReport != null)
         {

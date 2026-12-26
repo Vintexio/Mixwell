@@ -123,7 +123,29 @@ public sealed class Plugin : IDalamudPlugin
 
         // 5. UI 窗口装配
         _inboxWindow = new InboxWindow(_inbox);
-        _settingsWindow = new SettingsWindow(_config, _indexService, _inbox, _previewCache, _selfTest, SaveConfig, _modSource, _autoCapture, _presetService, _dynamicPriorityModule, onResetWindowGeometry: ResetMainWindowGeometryFromSettings);
+        _settingsWindow = new SettingsWindow(
+            _config,
+            _indexService,
+            _inbox,
+            _previewCache,
+            _selfTest,
+            SaveConfig,
+            _modSource,
+            _autoCapture,
+            _presetService,
+            _dynamicPriorityModule,
+            onResetWindowGeometry: ResetMainWindowGeometryFromSettings,
+            onExportDiagnosticLog: () => DiagnosticLogExporter.Export(
+                dataDir,
+                _config,
+                _indexService,
+                _modSource,
+                _appearance,
+                objectTable,
+                _simpleHeels,
+                _customizePlus,
+                _presetService,
+                _wardrobe));
         _mainWindow = new MainWindow(
             _config,
             _modSource,
