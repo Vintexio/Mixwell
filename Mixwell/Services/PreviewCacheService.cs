@@ -33,22 +33,174 @@ public sealed class PreviewCacheService : IDisposable
     public const string FullSlotTag = "full";
 
     private readonly Configuration _config;
-    private readonly ITextureProvider _textureProvider;
-    private readonly IPluginLog _log;
+    private readonly ITextureProvider? _textureProvider;
+    private readonly IPluginLog? _log;
     private readonly string _thumbDir;
     private readonly string _thumbDirPrefix;
+    private readonly string _metaIndexPath;
     private readonly Action? _saveConfig;
 
     private readonly object _configLock = new();
+    private readonly Dictionary<string, string> _metaTags = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lruLock = new();
     private readonly Dictionary<string, LinkedListNode<(string Path, ISharedImmediateTexture Texture)>> _lruMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<(string Path, ISharedImmediateTexture Texture)> _lruList = new();
     private readonly ConcurrentDictionary<string, byte> _pendingImports = new(StringComparer.OrdinalIgnoreCase);
     private long _fileSequence;
+    private long _revision = 1;
+
+    /// <summary>封面索引版本号：每次新增/删除/屏蔽/置顶封面或清理缓存时递增。</summary>
+    public long Revision => Interlocked.Read(ref _revision);
+
+    public void BumpRevision() => Interlocked.Increment(ref _revision);
 
     public int CachedTextureCount
     {
         get { lock (_lruLock) return _lruList.Count; }
+    }
+
+    /// <summary>缩略图磁盘缓存目录绝对路径。</summary>
+    public string ThumbnailDirectory => _thumbDir;
+
+    /// <summary>统计缩略图目录中的图片文件数量与总字节数。</summary>
+    public (int FileCount, long TotalBytes) GetDiskCacheStats()
+    {
+        int count = 0;
+        long bytes = 0;
+        try
+        {
+            if (!Directory.Exists(_thumbDir)) return (0, 0);
+            foreach (var file in Directory.EnumerateFiles(_thumbDir))
+            {
+                var ext = Path.GetExtension(file);
+                if (!ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                    && !ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                    && !ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                    && !ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try
+                {
+                    bytes += new FileInfo(file).Length;
+                    count++;
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return (count, bytes);
+    }
+
+    /// <summary>
+    /// 清理无效或孤立的缩略图文件与元数据：
+    /// 1) 清理 ModPreviewFiles 中磁盘已不存在的断链；
+    /// 2) 删除缩略图目录中未被 ModPreviewFiles / Presets / CharacterCards 引用的孤立图片文件；
+    /// 3) 清理 PreviewMetaTags 中对应的无效记录。
+    /// </summary>
+    public (int DeletedFiles, int PrunedMetaEntries, long FreedBytes) CleanupOrphanThumbnails()
+    {
+        int deletedFiles = 0;
+        int prunedMeta = 0;
+        long freedBytes = 0;
+        bool changed = false;
+
+        var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_configLock)
+        {
+            foreach (var kv in _config.ModPreviewFiles.ToList())
+            {
+                var list = kv.Value;
+                if (list == null)
+                {
+                    _config.ModPreviewFiles.Remove(kv.Key);
+                    changed = true;
+                    continue;
+                }
+                int before = list.Count;
+                list.RemoveAll(p => string.IsNullOrWhiteSpace(p) || !File.Exists(p));
+                if (list.Count != before) changed = true;
+                if (list.Count == 0)
+                {
+                    _config.ModPreviewFiles.Remove(kv.Key);
+                    changed = true;
+                }
+                else
+                {
+                    foreach (var p in list)
+                    {
+                        var norm = NormalizePath(p);
+                        if (norm.Length > 0) referenced.Add(norm);
+                    }
+                }
+            }
+
+            if (_config.Presets != null)
+            {
+                foreach (var p in _config.Presets)
+                {
+                    if (p == null || string.IsNullOrWhiteSpace(p.CoverImagePath)) continue;
+                    var norm = NormalizePath(p.CoverImagePath);
+                    if (norm.Length > 0) referenced.Add(norm);
+                }
+            }
+
+            if (_config.CharacterCards != null)
+            {
+                foreach (var c in _config.CharacterCards)
+                {
+                    if (c == null || string.IsNullOrWhiteSpace(c.CoverImagePath)) continue;
+                    var norm = NormalizePath(c.CoverImagePath);
+                    if (norm.Length > 0) referenced.Add(norm);
+                }
+            }
+
+            if (Directory.Exists(_thumbDir))
+            {
+                foreach (var file in Directory.EnumerateFiles(_thumbDir))
+                {
+                    var ext = Path.GetExtension(file);
+                    if (!ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                        && !ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                        && !ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                        && !ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var norm = NormalizePath(file);
+                    if (referenced.Contains(norm)) continue;
+
+                    long len = 0;
+                    try { len = new FileInfo(file).Length; } catch { }
+                    try
+                    {
+                        RemoveFromLru(file);
+                        File.Delete(file);
+                        deletedFiles++;
+                        freedBytes += len;
+                        changed = true;
+                    }
+                    catch { }
+                }
+            }
+
+            foreach (var key in _metaTags.Keys.ToList())
+            {
+                var norm = NormalizePath(key);
+                if (!File.Exists(key) || (IsCacheFile(key) && !referenced.Contains(norm)))
+                {
+                    if (_metaTags.Remove(key))
+                    {
+                        prunedMeta++;
+                        changed = true;
+                    }
+                }
+            }
+            if (changed)
+                SaveMetaIndexLocked();
+        }
+
+        if (changed)
+            PersistConfig();
+
+        return (deletedFiles, prunedMeta, freedBytes);
     }
 
     public PreviewCacheService(Configuration config, ITextureProvider textureProvider, IPluginLog log, string dataDirectory, Action? saveConfig = null)
@@ -59,12 +211,18 @@ public sealed class PreviewCacheService : IDisposable
         _saveConfig = saveConfig;
         _thumbDir = Path.GetFullPath(Path.Combine(dataDirectory, "thumbnails"));
         _thumbDirPrefix = _thumbDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        _metaIndexPath = Path.Combine(_thumbDir, "index.json");
         Directory.CreateDirectory(_thumbDir);
 
+        bool migratedFromConfig;
         lock (_configLock)
         {
+            migratedFromConfig = LoadAndMigrateMetaIndexLocked();
             NormalizeConfigLocked();
+            SaveMetaIndexLocked();
         }
+        if (migratedFromConfig)
+            PersistConfig();
         CleanupLegacyNormalMapThumbnailsAsync();
     }
 
@@ -105,7 +263,8 @@ public sealed class PreviewCacheService : IDisposable
             }
             else
             {
-                shared = _textureProvider.GetFromFile(filePath);
+            if (_textureProvider == null) return null;
+            shared = _textureProvider.GetFromFile(filePath);
                 var node = new LinkedListNode<(string, ISharedImmediateTexture)>((filePath, shared));
                 _lruList.AddFirst(node);
                 _lruMap[filePath] = node;
@@ -153,7 +312,7 @@ public sealed class PreviewCacheService : IDisposable
             }
             catch (Exception ex)
             {
-                _log.Debug($"[Mixwell] 提取自带图失败 ({modDir})：{ex.Message}");
+                _log?.Debug($"[Mixwell] 提取自带图失败 ({modDir})：{ex.Message}");
             }
             finally
             {
@@ -176,7 +335,7 @@ public sealed class PreviewCacheService : IDisposable
         }
         catch (Exception ex)
         {
-            _log.Warning($"[Mixwell] 缩放封面失败 ({sourceFilePath})：{ex.Message}");
+            _log?.Warning($"[Mixwell] 缩放封面失败 ({sourceFilePath})：{ex.Message}");
             return null;
         }
     }
@@ -217,22 +376,73 @@ public sealed class PreviewCacheService : IDisposable
         }
     }
 
+    /// <summary>检查当前游戏主窗口是否可安全抓拍（未最小化且处于前台）。</summary>
+    public static bool CheckGameWindowCapturable(out IntPtr gameHwnd, out string failureReason)
+    {
+        gameHwnd = IntPtr.Zero;
+        failureReason = string.Empty;
+        try
+        {
+            gameHwnd = Process.GetCurrentProcess().MainWindowHandle;
+            if (gameHwnd == IntPtr.Zero)
+            {
+                failureReason = "未检测到游戏主窗口句柄";
+                return false;
+            }
+            if (IsIconic(gameHwnd))
+            {
+                failureReason = "游戏窗口当前处于最小化状态，无法抓拍画面";
+                return false;
+            }
+            var fgHwnd = GetForegroundWindow();
+            if (fgHwnd != IntPtr.Zero && fgHwnd != gameHwnd)
+            {
+                failureReason = "游戏窗口当前不在前台（可能被其他窗口遮挡），请先切回游戏窗口";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            failureReason = $"检测游戏窗口状态异常：{ex.Message}";
+            return false;
+        }
+    }
+
     /// <summary>
     /// 二级自动拍图：截取当前游戏窗口中心角色区域并保存为轻量封面。
     /// </summary>
     public bool TryCaptureGameWindowCenter(string modDir, out string? savedPath, string? slotTag = null)
+        => TryCaptureGameWindowCenter(modDir, out savedPath, slotTag, out _);
+
+    /// <summary>
+    /// 二级自动拍图（带明确失败原因）：抓拍前检查游戏窗口是否最小化或不在前台。
+    /// </summary>
+    public bool TryCaptureGameWindowCenter(string modDir, out string? savedPath, string? slotTag, out string? failureReason)
     {
         savedPath = null;
+        failureReason = null;
         try
         {
-            var hwnd = GetForegroundWindow();
-            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var rect))
+            if (!CheckGameWindowCapturable(out var hwnd, out var checkReason))
+            {
+                failureReason = checkReason;
+                _log?.Warning($"[Mixwell] 跳过窗口抓拍（{modDir}）：{checkReason}");
                 return false;
+            }
+            if (!GetWindowRect(hwnd, out var rect))
+            {
+                failureReason = "无法读取游戏窗口矩形区域";
+                return false;
+            }
 
             int winW = rect.Right - rect.Left;
             int winH = rect.Bottom - rect.Top;
             if (winW < 200 || winH < 200)
+            {
+                failureReason = $"游戏窗口尺寸异常（{winW}×{winH}）";
                 return false;
+            }
 
             float wRatio = Math.Clamp(_config.CaptureCropWidthRatio, 0.2f, 1.0f);
             float hRatio = Math.Clamp(_config.CaptureCropHeightRatio, 0.2f, 1.0f);
@@ -254,11 +464,17 @@ public sealed class PreviewCacheService : IDisposable
 
             using var img = SharpImage.Load(ms);
             savedPath = SaveResizedImage(modDir, img, "capture", slotTag, null);
-            return savedPath != null;
+            if (savedPath == null)
+            {
+                failureReason = "保存截屏缩略图失败";
+                return false;
+            }
+            return true;
         }
         catch (Exception ex)
         {
-            _log.Warning($"[Mixwell] 截取游戏画面失败：{ex.Message}");
+            failureReason = $"截取游戏画面异常：{ex.Message}";
+            _log?.Warning($"[Mixwell] 截取游戏画面失败：{ex.Message}");
             return false;
         }
     }
@@ -269,45 +485,73 @@ public sealed class PreviewCacheService : IDisposable
     /// <summary>解析 FFXIV 原生截图目录（优先读取 FFXIV.cfg 的 ScreenShotDir）。</summary>
     public static string ResolveFfxivScreenshotDirectory()
     {
-        var baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            "My Games",
-            "FINAL FANTASY XIV - A Realm Reborn");
-        var cfgPath = Path.Combine(baseDir, "FFXIV.cfg");
-        try
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string[] candidateNames = { "FINAL FANTASY XIV - A Realm Reborn", "FINAL FANTASY XIV - CHINA" };
+        string fallback = Path.Combine(docs, "My Games", candidateNames[0], "screenshots");
+        foreach (var name in candidateNames)
         {
-            if (File.Exists(cfgPath))
+            var baseDir = Path.Combine(docs, "My Games", name);
+            if (!Directory.Exists(baseDir)) continue;
+            var cfgPath = Path.Combine(baseDir, "FFXIV.cfg");
+            try
             {
-                var content = File.ReadAllText(cfgPath);
-                var m = ScreenShotDirRegex.Match(content);
-                if (m.Success)
+                if (File.Exists(cfgPath))
                 {
-                    var dir = m.Groups[1].Value.Trim();
-                    if (!string.IsNullOrWhiteSpace(dir)) return dir;
+                    var content = File.ReadAllText(cfgPath);
+                    var m = ScreenShotDirRegex.Match(content);
+                    if (m.Success)
+                    {
+                        var dir = m.Groups[1].Value.Trim();
+                        if (!string.IsNullOrWhiteSpace(dir)) return dir;
+                    }
                 }
             }
+            catch { }
+            var defShots = Path.Combine(baseDir, "screenshots");
+            if (Directory.Exists(defShots)) return defShots;
+            fallback = defShots;
         }
-        catch
-        {
-            // 回退默认截图目录
-        }
-        return Path.Combine(baseDir, "screenshots");
+        return fallback;
     }
 
-    /// <summary>向游戏窗口发送 PrintScreen (VK_SNAPSHOT) 触发 FF14 原生无 ImGui 截图。</summary>
-    public static bool TriggerNativeFfxivScreenshot()
+    /// <summary>按下硬件级 PrintScreen (VK_SNAPSHOT) 键（需隔 1~2 帧再松开，确保游戏主循环检测到）。</summary>
+    /// <summary>原生截图快捷键预设与虚拟键码解析（兼容无 PrintScreen 键的笔记本/客制化键盘）。</summary>
+    public static bool TryResolveNativeScreenshotVk(string? keyName, out byte vk, out string normalized)
+    {
+        var s = (keyName ?? string.Empty).Trim();
+        if (s.Length == 0 || s.Equals("PrintScreen", StringComparison.OrdinalIgnoreCase) || s.Equals("PrtSc", StringComparison.OrdinalIgnoreCase))
+        {
+            vk = 0x2C; // VK_SNAPSHOT
+            normalized = "PrintScreen";
+            return true;
+        }
+        if (s.Equals("ScrollLock", StringComparison.OrdinalIgnoreCase)) { vk = 0x91; normalized = "ScrollLock"; return true; }
+        if (s.Equals("Insert", StringComparison.OrdinalIgnoreCase)) { vk = 0x2D; normalized = "Insert"; return true; }
+        if (s.Equals("Home", StringComparison.OrdinalIgnoreCase)) { vk = 0x24; normalized = "Home"; return true; }
+        if (s.Equals("End", StringComparison.OrdinalIgnoreCase)) { vk = 0x23; normalized = "End"; return true; }
+        if (s.Equals("Pause", StringComparison.OrdinalIgnoreCase)) { vk = 0x13; normalized = "Pause"; return true; }
+        if ((s[0] == 'F' || s[0] == 'f') && int.TryParse(s[1..], out int fNum) && fNum >= 1 && fNum <= 12)
+        {
+            vk = (byte)(0x70 + (fNum - 1));
+            normalized = "F" + fNum;
+            return true;
+        }
+        vk = 0x2C;
+        normalized = s;
+        return false;
+    }
+
+    public static bool PressNativeScreenshotKey(string? configuredKey = null)
     {
         try
         {
-            var hwnd = Process.GetCurrentProcess().MainWindowHandle;
-            if (hwnd == IntPtr.Zero) hwnd = GetForegroundWindow();
-            if (hwnd == IntPtr.Zero) return false;
+            if (!CheckGameWindowCapturable(out _, out _))
+                return false;
 
-            const uint WM_KEYDOWN = 0x0100;
-            const uint WM_KEYUP = 0x0101;
-            const int VK_SNAPSHOT = 0x2C;
-            PostMessage(hwnd, WM_KEYDOWN, (IntPtr)VK_SNAPSHOT, (IntPtr)0x00000001);
-            PostMessage(hwnd, WM_KEYUP, (IntPtr)VK_SNAPSHOT, unchecked((IntPtr)0xC0000001));
+            TryResolveNativeScreenshotVk(configuredKey, out byte vk, out _);
+            uint flags = IsExtendedVirtualKey(vk) ? 0x0001u : 0u;
+            byte scan = vk == 0x2C ? (byte)0x37 : (byte)0;
+            keybd_event(vk, scan, flags, UIntPtr.Zero);
             return true;
         }
         catch
@@ -315,6 +559,21 @@ public sealed class PreviewCacheService : IDisposable
             return false;
         }
     }
+
+    public static void ReleaseNativeScreenshotKey(string? configuredKey = null)
+    {
+        try
+        {
+            TryResolveNativeScreenshotVk(configuredKey, out byte vk, out _);
+            uint flags = (IsExtendedVirtualKey(vk) ? 0x0001u : 0u) | 0x0002u;
+            byte scan = vk == 0x2C ? (byte)0x37 : (byte)0;
+            keybd_event(vk, scan, flags, UIntPtr.Zero);
+        }
+        catch { }
+    }
+
+    private static bool IsExtendedVirtualKey(byte vk)
+        => vk is 0x2C or 0x2D or 0x24 or 0x23;
 
     public static bool IsNativeScreenshotFile(string filePath)
     {
@@ -399,7 +658,7 @@ public sealed class PreviewCacheService : IDisposable
 
             var list = GetOrCreatePreviewListLocked(modDir);
             list.RemoveAll(p => string.Equals(NormalizePath(p), destPath, StringComparison.OrdinalIgnoreCase));
-            _config.PreviewMetaTags[destPath] = BuildMeta(sourceKind, slotTag, originPath);
+            _metaTags[destPath] = BuildMeta(sourceKind, slotTag, originPath);
             // 全身图始终占据主封面位；部位图（头部/下装/发型/武器/饰品等）排在已有全身封面之后，
             // 只作为该部位的专属封面参与「按部位优先」排序，绝不顶掉已有的全身封面。
             var normalizedSlot = NormalizePreviewSlotTag(slotTag);
@@ -413,10 +672,13 @@ public sealed class PreviewCacheService : IDisposable
                 while (insertAt < list.Count && IsFullBodyPreviewLocked(list[insertAt])) insertAt++;
                 list.Insert(insertAt, destPath);
             }
+            SaveMetaIndexLocked();
         }
         // 拍图/贴图等即时写入的封面立即落盘，确保部位标签与封面路径不会因重启丢失。
         if (!string.Equals(sourceKind, "embedded", StringComparison.OrdinalIgnoreCase))
             PersistConfig();
+        else
+            Interlocked.Increment(ref _revision);
         return destPath;
     }
 
@@ -513,10 +775,10 @@ public sealed class PreviewCacheService : IDisposable
         lock (_configLock)
         {
             string? meta = null;
-            if (!_config.PreviewMetaTags.TryGetValue(imagePath, out meta))
+            if (!_metaTags.TryGetValue(imagePath, out meta))
             {
                 var normalized = NormalizePath(imagePath);
-                foreach (var kv in _config.PreviewMetaTags)
+                foreach (var kv in _metaTags)
                 {
                     if (string.Equals(NormalizePath(kv.Key), normalized, StringComparison.OrdinalIgnoreCase)) { meta = kv.Value; break; }
                 }
@@ -658,13 +920,14 @@ public sealed class PreviewCacheService : IDisposable
                 feedback = !string.IsNullOrWhiteSpace(metaOrigin)
                     ? "已删除缓存封面并屏蔽来源图；原 Mod 文件未改动，后台不会再提取该来源。"
                     : "已删除缓存封面并清理预览列表。";
+                SaveMetaIndexLocked();
                 PersistConfig();
                 return true;
             }
 
             // 传入的不是缓存文件：视作原 Mod 的嵌入源图，只写屏蔽集合，绝不 File.Delete。
             bool knownOrigin = !string.IsNullOrWhiteSpace(metaOrigin) && string.Equals(NormalizePath(metaOrigin), candidate, StringComparison.OrdinalIgnoreCase);
-            bool referencedByMeta = _config.PreviewMetaTags.Values.Any(v => ExtractOrigin(v) is { } o && string.Equals(NormalizePath(o), candidate, StringComparison.OrdinalIgnoreCase));
+            bool referencedByMeta = _metaTags.Values.Any(v => ExtractOrigin(v) is { } o && string.Equals(NormalizePath(o), candidate, StringComparison.OrdinalIgnoreCase));
             bool referencedByList = candidateListed;
             if (!candidateExists && !knownOrigin && !referencedByMeta && !referencedByList)
             {
@@ -696,6 +959,7 @@ public sealed class PreviewCacheService : IDisposable
                 return false;
             }
 
+            SaveMetaIndexLocked();
             PersistConfig();
             feedback = "已屏蔽该来源图（写入 HiddenPreviewPaths）并清理缓存副本；未删除原始 Mod 文件。";
             return true;
@@ -705,7 +969,7 @@ public sealed class PreviewCacheService : IDisposable
     private List<string> FindCachedPreviewsByOriginLocked(string origin)
     {
         var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in _config.PreviewMetaTags)
+        foreach (var kv in _metaTags)
         {
             var o = ExtractOrigin(kv.Value);
             if (o == null || !string.Equals(NormalizePath(o), origin, StringComparison.OrdinalIgnoreCase)) continue;
@@ -730,10 +994,10 @@ public sealed class PreviewCacheService : IDisposable
                 changed = true;
         }
 
-        foreach (var metaKey in _config.PreviewMetaTags.Keys.ToList())
+        foreach (var metaKey in _metaTags.Keys.ToList())
         {
             if (string.Equals(NormalizePath(metaKey), normalized, StringComparison.OrdinalIgnoreCase)
-                && _config.PreviewMetaTags.Remove(metaKey))
+                && _metaTags.Remove(metaKey))
                 changed = true;
         }
 
@@ -746,7 +1010,7 @@ public sealed class PreviewCacheService : IDisposable
             }
             catch (Exception ex)
             {
-                _log.Warning($"[Mixwell] 删除缓存封面失败 ({normalized})：{ex.Message}");
+                _log?.Warning($"[Mixwell] 删除缓存封面失败 ({normalized})：{ex.Message}");
             }
         }
 
@@ -758,7 +1022,7 @@ public sealed class PreviewCacheService : IDisposable
     {
         if (!IsCacheFile(path)) return;
         try { if (File.Exists(path)) File.Delete(path); }
-        catch (Exception ex) { _log.Debug($"[Mixwell] 清理未绑定缩略图失败：{ex.Message}"); }
+        catch (Exception ex) { _log?.Debug($"[Mixwell] 清理未绑定缩略图失败：{ex.Message}"); }
     }
 
     private void RemoveFromLru(string path)
@@ -812,10 +1076,10 @@ public sealed class PreviewCacheService : IDisposable
     {
         if (string.IsNullOrWhiteSpace(imagePath)) return null;
         string? meta = null;
-        if (!_config.PreviewMetaTags.TryGetValue(imagePath, out meta))
+        if (!_metaTags.TryGetValue(imagePath, out meta))
         {
             var normalized = NormalizePath(imagePath);
-            foreach (var kv in _config.PreviewMetaTags)
+            foreach (var kv in _metaTags)
             {
                 if (string.Equals(NormalizePath(kv.Key), normalized, StringComparison.OrdinalIgnoreCase)) { meta = kv.Value; break; }
             }
@@ -829,6 +1093,69 @@ public sealed class PreviewCacheService : IDisposable
             return part[(eq + 1)..].Trim();
         }
         return null;
+    }
+
+    private bool LoadAndMigrateMetaIndexLocked()
+    {
+        _metaTags.Clear();
+        try
+        {
+            if (File.Exists(_metaIndexPath))
+            {
+                var json = File.ReadAllText(_metaIndexPath, Encoding.UTF8);
+                var loaded = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, string>>(json);
+                if (loaded != null)
+                {
+                    foreach (var kv in loaded)
+                    {
+                        if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                            _metaTags[kv.Key] = kv.Value;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log?.Warning(ex, "[Mixwell] 读取缩略图元数据索引 thumbnails/index.json 失败，将自动重建。");
+        }
+
+        bool migrated = false;
+        if (_config.PreviewMetaTags is { Count: > 0 })
+        {
+            foreach (var kv in _config.PreviewMetaTags)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value) && !_metaTags.ContainsKey(kv.Key))
+                    _metaTags[kv.Key] = kv.Value;
+            }
+            _config.PreviewMetaTags.Clear();
+            migrated = true;
+            _log?.Information($"[Mixwell] 已将 {_metaTags.Count} 条缩略图元数据拆分迁移至 thumbnails/index.json，减小 Mixwell.json 体积。");
+        }
+
+        // 启动时顺手清理已不存在磁盘文件的孤立元数据记录
+        foreach (var key in _metaTags.Keys.ToList())
+        {
+            if (!File.Exists(key))
+                _metaTags.Remove(key);
+        }
+
+        return migrated;
+    }
+
+    private void SaveMetaIndexLocked()
+    {
+        try
+        {
+            Directory.CreateDirectory(_thumbDir);
+            var tmpPath = _metaIndexPath + ".tmp";
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(_metaTags, Newtonsoft.Json.Formatting.Indented);
+            File.WriteAllText(tmpPath, json, Encoding.UTF8);
+            File.Move(tmpPath, _metaIndexPath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            _log?.Debug($"[Mixwell] 写入缩略图索引 thumbnails/index.json 失败：{ex.Message}");
+        }
     }
 
     private static string? ExtractOrigin(string? meta)
@@ -871,14 +1198,14 @@ public sealed class PreviewCacheService : IDisposable
                 if (!string.IsNullOrWhiteSpace(origin) && !ModIndexService.IsLikelyPreviewSourcePath(origin, modDir))
                 {
                     list.RemoveAt(i);
-                    _config.PreviewMetaTags.Remove(p);
+                    _metaTags.Remove(p);
                     TryDeleteCacheFile(p);
                     removedCount++;
                 }
             }
         }
         if (removedCount > 0)
-            _log.Information($"[Mixwell] 已自动清理 {removedCount} 张误抓的贴图缓存，恢复空白封面。");
+            _log?.Information($"[Mixwell] 已自动清理 {removedCount} 张误抓的贴图缓存，恢复空白封面。");
     }
 
     /// <summary>
@@ -934,15 +1261,16 @@ public sealed class PreviewCacheService : IDisposable
                         if (list.RemoveAll(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase)) > 0)
                             removed++;
                     }
-                    _config.PreviewMetaTags.Remove(path);
+                    _metaTags.Remove(path);
                     TryDeleteCacheFile(path);
                 }
+                if (removed > 0) SaveMetaIndexLocked();
             }
             if (removed > 0)
             {
                 ClearMemoryCache();
                 PersistConfig();
-                _log.Information($"[Mixwell] 已自动清理 {removed} 张旧版遗留的法线贴图缩略图。");
+                _log?.Information($"[Mixwell] 已自动清理 {removed} 张旧版遗留的法线贴图缩略图。");
             }
         });
     }
@@ -970,11 +1298,12 @@ public sealed class PreviewCacheService : IDisposable
 
     private void PersistConfig()
     {
+        Interlocked.Increment(ref _revision);
         try { _saveConfig?.Invoke(); }
-        catch (Exception ex) { _log.Debug($"[Mixwell] 保存封面配置失败：{ex.Message}"); }
+        catch (Exception ex) { _log?.Debug($"[Mixwell] 保存封面配置失败：{ex.Message}"); }
     }
 
-    private static string NormalizePath(string? path)
+    public static string NormalizePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return string.Empty;
         try { return Path.GetFullPath(path.Trim()); }
@@ -1001,6 +1330,7 @@ public sealed class PreviewCacheService : IDisposable
             _lruList.Clear();
             _lruMap.Clear();
         }
+        Interlocked.Increment(ref _revision);
     }
 
     public void Dispose()
@@ -1012,7 +1342,10 @@ public sealed class PreviewCacheService : IDisposable
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);

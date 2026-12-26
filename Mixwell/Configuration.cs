@@ -94,9 +94,13 @@ public class Configuration : IPluginConfiguration
     };
 
     /// <summary>
-    /// 标记为「新导入」的 Mod 文件夹名集合。
+    /// 标记为「新导入」的 Mod 文件夹名集合（跨线程读写请持有 NewImportedModsLock）。
     /// </summary>
     public HashSet<string> NewImportedMods { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>保护 NewImportedMods 跨线程访问的内存锁（不序列化）。</summary>
+    [JsonIgnore]
+    public object NewImportedModsLock { get; } = new();
 
     /// <summary>
     /// 每个 Mod 绑定的预览图相对路径列表（存储在独立缩略图目录中，零侵入原库）。
@@ -150,9 +154,11 @@ public class Configuration : IPluginConfiguration
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public HashSet<string> HiddenPreviewPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>缩略图来源/部位标签，如 source=embedded|capture|clipboard;slot=full|head|lower|hair|weapon。</summary>
+    /// <summary>旧版遗留缩略图元数据（现已迁移至独立 thumbnails/index.json；迁移清空后不再写入 Mixwell.json）。</summary>
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public Dictionary<string, string> PreviewMetaTags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool ShouldSerializePreviewMetaTags() => PreviewMetaTags != null && PreviewMetaTags.Count > 0;
 
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public Dictionary<uint, string> JobWeaponBindings { get; set; } = new();
@@ -193,6 +199,12 @@ public class Configuration : IPluginConfiguration
     public bool AutoApplyOnJobChange { get; set; } = true;
     public bool AutoCaptureMissingCoverOnPreview { get; set; } = false;
     public bool AutoHideGameHudOnCapture { get; set; } = true;
+    /// <summary>连拍单件（头部/上衣/手部/下装/脚部/饰品/发型）时临时隐藏无关部位，避免原穿搭遮挡。</summary>
+    public bool CaptureHideUnrelatedSlots { get; set; } = true;
+    /// <summary>截图抓拍模式：0 = 自动（优先原生游戏截图，失败回退窗口抓拍），1 = 纯净窗口抓拍（GDI），2 = 仅原生游戏截图。</summary>
+    public int CaptureScreenshotMode { get; set; } = 0;
+    /// <summary>原生游戏截图快捷键（支持 PrintScreen / F9~F12 / ScrollLock / Insert / Home 等，适配无 PrtSc 键盘）。</summary>
+    public string CaptureNativeScreenshotKey { get; set; } = "PrintScreen";
 
     /// <summary>持久化他人/宠物/NPC 外观绑定（Wave 2B）。</summary>
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]

@@ -212,20 +212,13 @@ public static class ModActivePathResolver
             // 若同部位有多个变体，剔除 1~4KB 透明占位贴图变体，优先保留真正携带大体积主漫反射贴图(_d.tex)的变体
             if (variants.Count > 1)
             {
-                long maxDiff = 0;
+                var perVariantSizes = new Dictionary<ushort, long>();
                 foreach (var vid in variants)
                 {
-                    if (equipVariantDiffuseBytes.TryGetValue((mid, suf, vid), out var sz) && sz > maxDiff)
-                        maxDiff = sz;
+                    if (equipVariantDiffuseBytes.TryGetValue((mid, suf, vid), out var sz))
+                        perVariantSizes[vid] = sz;
                 }
-                if (maxDiff >= 16384)
-                {
-                    var realVariants = variants
-                        .Where(vid => equipVariantDiffuseBytes.TryGetValue((mid, suf, vid), out var sz) && sz >= maxDiff / 8)
-                        .ToHashSet();
-                    if (realVariants.Count > 0)
-                        variants = realVariants;
-                }
+                variants = FilterSignificantDiffuseVariants(variants, perVariantSizes);
             }
             var item = catalog.FindEquipment(mid, suf, variants, nameHint);
             if (item != null && seenItemIds.Add(item.ItemId))
@@ -241,6 +234,33 @@ public static class ModActivePathResolver
         }
 
         return plan;
+    }
+
+    /// <summary>
+    /// 多变体贴图体积筛选纯逻辑：当最大主漫反射贴图 (_d.tex) >= 16KB 时，
+    /// 剔除小于最大值 1/8 的 1~4KB 透明占位变体，仅保留真实高体积变体。
+    /// </summary>
+    public static HashSet<ushort> FilterSignificantDiffuseVariants(
+        IEnumerable<ushort> variants,
+        IReadOnlyDictionary<ushort, long> variantDiffuseBytes)
+    {
+        var set = variants != null ? new HashSet<ushort>(variants) : new HashSet<ushort>();
+        if (set.Count <= 1 || variantDiffuseBytes == null || variantDiffuseBytes.Count == 0)
+            return set;
+
+        long maxDiff = 0;
+        foreach (var vid in set)
+        {
+            if (variantDiffuseBytes.TryGetValue(vid, out var sz) && sz > maxDiff)
+                maxDiff = sz;
+        }
+        if (maxDiff < 16384)
+            return set;
+
+        var realVariants = set
+            .Where(vid => variantDiffuseBytes.TryGetValue(vid, out var sz) && sz >= maxDiff / 8)
+            .ToHashSet();
+        return realVariants.Count > 0 ? realVariants : set;
     }
 
     private static void ParseV4Meta(

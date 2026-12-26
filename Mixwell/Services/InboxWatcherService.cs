@@ -28,6 +28,7 @@ public sealed class InboxWatcherService : IDisposable
     private readonly IPluginLog _log;
     private readonly string _extractTempDir;
     private readonly List<FileSystemWatcher> _watchers = new();
+    private readonly object _watcherLock = new();
 
     private readonly object _lock = new();
     private readonly List<InboxItem> _pendingItems = new();
@@ -63,35 +64,38 @@ public sealed class InboxWatcherService : IDisposable
 
     public void RestartWatchers()
     {
-        foreach (var w in _watchers)
+        lock (_watcherLock)
         {
-            w.EnableRaisingEvents = false;
-            w.Dispose();
-        }
-        _watchers.Clear();
-
-        if (!_config.EnableInboxWatcher) return;
-
-        foreach (var dir in _config.InboxWatchPaths.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
-                continue;
-
-            try
+            foreach (var w in _watchers)
             {
-                var watcher = new FileSystemWatcher(dir)
-                {
-                    IncludeSubdirectories = false,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.LastWrite
-                };
-                watcher.Created += (_, e) => OnFileDetected(e.FullPath);
-                watcher.Renamed += (_, e) => OnFileDetected(e.FullPath);
-                watcher.EnableRaisingEvents = true;
-                _watchers.Add(watcher);
+                w.EnableRaisingEvents = false;
+                w.Dispose();
             }
-            catch (Exception ex)
+            _watchers.Clear();
+
+            if (!_config.EnableInboxWatcher) return;
+
+            foreach (var dir in _config.InboxWatchPaths.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                _log.Warning($"[Mixwell] 监听目录失败 ({dir})：{ex.Message}");
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+                    continue;
+
+                try
+                {
+                    var watcher = new FileSystemWatcher(dir)
+                    {
+                        IncludeSubdirectories = false,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.LastWrite
+                    };
+                    watcher.Created += (_, e) => OnFileDetected(e.FullPath);
+                    watcher.Renamed += (_, e) => OnFileDetected(e.FullPath);
+                    watcher.EnableRaisingEvents = true;
+                    _watchers.Add(watcher);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warning($"[Mixwell] 监听目录失败 ({dir})：{ex.Message}");
+                }
             }
         }
     }
@@ -254,11 +258,14 @@ public sealed class InboxWatcherService : IDisposable
 
     public void Dispose()
     {
-        foreach (var w in _watchers)
+        lock (_watcherLock)
         {
-            w.EnableRaisingEvents = false;
-            w.Dispose();
+            foreach (var w in _watchers)
+            {
+                w.EnableRaisingEvents = false;
+                w.Dispose();
+            }
+            _watchers.Clear();
         }
-        _watchers.Clear();
     }
 }

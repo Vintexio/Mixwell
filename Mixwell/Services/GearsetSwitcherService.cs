@@ -230,25 +230,58 @@ public sealed class GearsetSwitcherService : IDisposable
         }
     }
 
-    /// <summary>把配置里的单个字母/数字映射为 SeVirtualKey（A-Z / 0-9 的虚拟键码即 ASCII）。</summary>
+    /// <summary>把配置里的按键名映射为 SeVirtualKey（支持 A-Z / 0-9 / Tab / F1~F12）。</summary>
     public static SeVirtualKey? MapKey(string? configured)
     {
-        var s = (configured ?? string.Empty).Trim();
-        if (s.Length == 0) s = "Z";
-        char c = char.ToUpperInvariant(s[0]);
-        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
-            return (SeVirtualKey)(int)c;
-        return null;
+        if (!TryValidateDrawWeaponKey(configured, out _, out var vk))
+            return null;
+        return vk;
     }
 
-    /// <summary>把配置里的按键规范化为单字符（非法时回退 Z）。</summary>
-    public static string NormalizeKey(string? configured)
+    /// <summary>校验武器连拍拔刀按键是否有效（支持 A-Z / 0-9 / Tab / F1~F12）。</summary>
+    public static bool TryValidateDrawWeaponKey(string? configured, out string normalized, out SeVirtualKey vk)
     {
         var s = (configured ?? string.Empty).Trim();
-        if (s.Length == 0) return "Z";
-        char c = char.ToUpperInvariant(s[0]);
-        return ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) ? c.ToString() : "Z";
+        if (s.Length == 0)
+        {
+            normalized = "Z";
+            vk = (SeVirtualKey)(int)'Z';
+            return true;
+        }
+
+        if (s.Equals("Tab", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = "Tab";
+            vk = SeVirtualKey.TAB;
+            return true;
+        }
+
+        if (s.Length == 1)
+        {
+            char c = char.ToUpperInvariant(s[0]);
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+            {
+                normalized = c.ToString();
+                vk = (SeVirtualKey)(int)c;
+                return true;
+            }
+        }
+
+        if ((s[0] == 'F' || s[0] == 'f') && int.TryParse(s[1..], out int fNum) && fNum >= 1 && fNum <= 12)
+        {
+            normalized = "F" + fNum;
+            vk = (SeVirtualKey)((int)SeVirtualKey.F1 + (fNum - 1));
+            return true;
+        }
+
+        normalized = s;
+        vk = default;
+        return false;
     }
+
+    /// <summary>把配置里的按键规范化（非法时回退 Z）。</summary>
+    public static string NormalizeKey(string? configured)
+        => TryValidateDrawWeaponKey(configured, out var normalized, out _) ? normalized : "Z";
 
     /// <summary>当前游戏 HUD 是否处于显示状态（读不到时返回 false）。</summary>
     public bool IsHudVisible
@@ -283,13 +316,14 @@ public sealed class GearsetSwitcherService : IDisposable
                 {
                     var mgr = RaptureAtkUnitManager.Instance();
                     if (mgr == null) return false;
-                    if (!mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
+                    if (mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
                     {
-                        // 已经被隐藏（可能是玩家自己隐藏的）：不抢占、不标记，避免替玩家把 HUD 弹出来。
+                        // IsUiFlagsSet(UiFlags.Hud) == true 表示 HUD 已被隐藏（可能是玩家自己隐藏的）：不抢占、不标记。
                         return false;
                     }
-                    mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, false, false, false);
+                    mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, true, false, false);
                     _hudHiddenByMe = true;
+                    _log?.Information("[Mixwell] 抓拍前已自动隐藏游戏 HUD (UiFlags.Hud=true)");
                     return true;
                 }
             }
@@ -316,9 +350,10 @@ public sealed class GearsetSwitcherService : IDisposable
                     var mgr = RaptureAtkUnitManager.Instance();
                     // 原生管理器暂不可用（例如读图/登录中）时保留标记，下次 RestoreHud/Dispose 再补一次恢复。
                     if (mgr == null) return;
-                    if (!mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
-                        mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, true, false, false);
+                    if (mgr->AtkUnitManager.IsUiFlagsSet(UiFlags.Hud))
+                        mgr->AtkUnitManager.ToggleUi(UiFlags.Hud, false, false, false);
                     _hudHiddenByMe = false;
+                    _log?.Information("[Mixwell] 抓拍结束已恢复游戏 HUD");
                 }
             }
             catch (Exception ex)

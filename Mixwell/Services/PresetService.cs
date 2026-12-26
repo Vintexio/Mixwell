@@ -361,17 +361,14 @@ public sealed class PresetService : IDisposable
         if (_capturePresetId != null) { feedback = "正在给新搭配拍全身封面，拍完就可以换装。"; return false; }
         if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法应用整套外观。"; return false; }
 
-        // 单张/批量散件试穿在收尾后也可能留下 450ms 的延迟还原；整套接管前必须一并取消，
-        // 否则旧试穿回调可能在整套外观之后到达，把新换上的全身照又覆盖掉。
+        // 取消拍图收尾残留的延迟还原回调，避免 450ms 后把新套装覆盖掉。
         _autoCapture.CancelPendingAppearanceCallbacks();
         bool starting = _activePresetId == null;
-        bool hadTryOn = _autoCapture.ActiveTryOnModDir != null;
         if (starting)
         {
-            var original = _autoCapture.SuspendTryOnForPreset();
+            var original = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
             if (string.IsNullOrWhiteSpace(original))
             {
-                if (hadTryOn) { _modSource.RedrawSelf(); _indexService.RefreshLivePenumbraStatesAndConflicts(); }
                 feedback = "没能备份当前原穿搭的 Glamourer 状态，为安全起见没有换装。";
                 return false;
             }
@@ -388,7 +385,6 @@ public sealed class PresetService : IDisposable
         if (colId == Guid.Empty)
         {
             if (starting) { _originalGlamourerBase64 = null; _originalMods.Clear(); }
-            if (hadTryOn) _modSource.RedrawSelf();
             feedback = "Penumbra 未连接或当前没有可用合集。";
             return false;
         }
@@ -413,7 +409,8 @@ public sealed class PresetService : IDisposable
         }
 
         // Glamourer 导入的预设往往 EnabledMods 为空：自动从当前 Mod 库反查匹配的服装/发型 Mod 并默认提权启用！
-        if (targets.Count == 0)
+        bool hasExplicitSnapshot = targets.Count > 0;
+        if (!hasExplicitSnapshot)
         {
             var resolved = ResolvePresetModsFromGlamourerDesign(preset.Name, preset.GlamourerStateBase64, colId);
             foreach (var item in resolved)
@@ -433,16 +430,19 @@ public sealed class PresetService : IDisposable
 
         int failedRestore = RestoreModStates(colId, _originalMods);
 
-        // EnabledMods 只记录保存时穿着的 Mod；先把其他仍启用着的服装类 Mod 归位为关闭，
-        // 才能从原穿搭或另一套搭配完整切到这一套（仍先备份原状态，还原时可重新启用）。
+        // 只有 Mixwell 完整保存的套装（hasExplicitSnapshot == true）才把其他非素体服装 Mod 临时关闭；
+        // 从 Glamourer 导入的预设没有完整 Penumbra 快照，绝不能批量关闭用户原本开着的 Mod，只在其基础上增量启用/提权匹配项。
         int failedDisableExtras = 0;
-        foreach (var mod in _indexService.GetSnapshot())
+        if (hasExplicitSnapshot)
         {
-            if (!IsOutfitMod(mod) || seen.Contains(mod.DirectoryName)) continue;
-            if (!_modSource.TryGetModSettings(colId, mod.DirectoryName, out var liveEnabled, out var livePriority, out var liveSettings) || !liveEnabled) continue;
-            if (!_originalMods.ContainsKey(mod.DirectoryName))
-                _originalMods[mod.DirectoryName] = new ModStateBackup { Enabled = liveEnabled, Priority = livePriority, Settings = CloneSettings(liveSettings) };
-            if (!_modSource.TrySetModEnabled(colId, mod.DirectoryName, false)) failedDisableExtras++;
+            foreach (var mod in _indexService.GetSnapshot())
+            {
+                if (!IsOutfitMod(mod) || mod.IsBaseBodyMod || seen.Contains(mod.DirectoryName)) continue;
+                if (!_modSource.TryGetModSettings(colId, mod.DirectoryName, out var liveEnabled, out var livePriority, out var liveSettings) || !liveEnabled) continue;
+                if (!_originalMods.ContainsKey(mod.DirectoryName))
+                    _originalMods[mod.DirectoryName] = new ModStateBackup { Enabled = liveEnabled, Priority = livePriority, Settings = CloneSettings(liveSettings) };
+                if (!_modSource.TrySetModEnabled(colId, mod.DirectoryName, false)) failedDisableExtras++;
+            }
         }
 
         var missing = new List<string>();

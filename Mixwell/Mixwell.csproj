@@ -10,10 +10,12 @@
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-    <Version>0.2.8.3</Version>
+    <Version>0.2.9.0</Version>
     <AssemblyName>Mixwell</AssemblyName>
     <RootNamespace>ModAtlas</RootNamespace>
     <DalamudLibPath Condition="'$(DalamudLibPath)' == ''">$(AppData)\XIVLauncherCN\addon\Hooks\dev\</DalamudLibPath>
+    <GlamourerLibPath Condition="'$(GlamourerLibPath)' == '' AND Exists('$(AppData)\XIVLauncherCN\installedPlugins\Glamourer\1.7.1.6\Glamourer.Api.dll')">$(AppData)\XIVLauncherCN\installedPlugins\Glamourer\1.7.1.6\</GlamourerLibPath>
+    <GlamourerLibPath Condition="'$(GlamourerLibPath)' == ''">$(MSBuildThisFileDirectory)libs\</GlamourerLibPath>
   </PropertyGroup>
 
   <ItemGroup>
@@ -51,15 +53,15 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="Glamourer.Api">
-      <HintPath>$(AppData)\XIVLauncherCN\installedPlugins\Glamourer\1.7.1.6\Glamourer.Api.dll</HintPath>
+      <HintPath>$(GlamourerLibPath)Glamourer.Api.dll</HintPath>
       <Private>true</Private>
     </Reference>
     <Reference Include="Luna">
-      <HintPath>$(AppData)\XIVLauncherCN\installedPlugins\Glamourer\1.7.1.6\Luna.dll</HintPath>
+      <HintPath>$(GlamourerLibPath)Luna.dll</HintPath>
       <Private>true</Private>
     </Reference>
     <Reference Include="Penumbra.Api">
-      <HintPath>$(AppData)\XIVLauncherCN\installedPlugins\Glamourer\1.7.1.6\Penumbra.Api.dll</HintPath>
+      <HintPath>$(GlamourerLibPath)Penumbra.Api.dll</HintPath>
       <Private>true</Private>
     </Reference>
   </ItemGroup>

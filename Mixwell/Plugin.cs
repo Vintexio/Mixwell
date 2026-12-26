@@ -49,6 +49,13 @@ public sealed class Plugin : IDalamudPlugin
     private readonly MainWindow _mainWindow;
     private readonly InboxWindow _inboxWindow;
     private readonly SettingsWindow _settingsWindow;
+    private readonly CaptureOverlayWindow _captureOverlayWindow;
+
+    // 防抖配置落盘（避免滑条拖动或连续输入时每帧同步写盘导致 [HITCH]）
+    private readonly object _saveConfigLock = new();
+    private bool _configSavePending;
+    private DateTime _configSaveDueUtc = DateTime.MaxValue;
+    private const int ConfigSaveDebounceMs = 500;
 
     public Plugin(
         IDalamudPluginInterface pluginInterface,
@@ -137,7 +144,7 @@ public sealed class Plugin : IDalamudPlugin
             _chatGui,
             _framework,
             SaveConfig,
-            () => _autoCapture.IsRunning || _autoCapture.ActiveTryOnModDir != null || _presetService.IsApplying || _wardrobe.IsApplying,
+            () => _autoCapture.IsRunning || _presetService.IsApplying || _wardrobe.IsApplying,
             dir => _indexService.IsBaseBodyModDir(dir));
         _dynamicPriorityModule = new DynamicPriorityModule(_config.DynamicPriority, _dynamicPriorityService);
         _featureModules.Add(_dynamicPriorityModule);
@@ -168,7 +175,9 @@ public sealed class Plugin : IDalamudPlugin
                 _simpleHeels,
                 _customizePlus,
                 _presetService,
-                _wardrobe));
+                _wardrobe),
+            scheduleSaveConfig: ScheduleSaveConfig,
+            onOpenGuideTour: OpenGuideTourFromSettings);
         _mainWindow = new MainWindow(
             _config,
             _modSource,
@@ -190,11 +199,15 @@ public sealed class Plugin : IDalamudPlugin
             pluginLog,
             _simpleHeels,
             _customizePlus,
-            _pi.AssemblyLocation.DirectoryName);
+            _pi.AssemblyLocation.DirectoryName,
+            scheduleSaveConfig: ScheduleSaveConfig);
+
+        _captureOverlayWindow = new CaptureOverlayWindow(_config, _autoCapture);
 
         _windowSystem.AddWindow(_mainWindow);
         _windowSystem.AddWindow(_inboxWindow);
         _windowSystem.AddWindow(_settingsWindow);
+        _windowSystem.AddWindow(_captureOverlayWindow);
 
         _pi.UiBuilder.Draw += _windowSystem.Draw;
         _pi.UiBuilder.OpenMainUi += ToggleMainWindow;
@@ -216,6 +229,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework framework)
     {
+        FlushPendingConfigSave(force: false);
         _autoCapture.Tick();
         _presetService.Tick();
         _wardrobe.Tick();
@@ -268,12 +282,45 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        _settingsWindow.OpenToTab(2);
+        _settingsWindow.OpenToDynamicPriorityTab();
     }
 
     private void SaveConfig()
     {
+        lock (_saveConfigLock)
+        {
+            _configSavePending = false;
+            _configSaveDueUtc = DateTime.MaxValue;
+        }
+        _indexService?.BumpRevision();
         _pi.SavePluginConfig(_config);
+    }
+
+    /// <summary>防抖保存配置：合并 500ms 内的连续滑条/输入修改，减少主线程同步写盘卡顿。</summary>
+    private void ScheduleSaveConfig()
+    {
+        _indexService?.BumpRevision();
+        lock (_saveConfigLock)
+        {
+            _configSavePending = true;
+            _configSaveDueUtc = DateTime.UtcNow.AddMilliseconds(ConfigSaveDebounceMs);
+        }
+    }
+
+    private void FlushPendingConfigSave(bool force)
+    {
+        bool shouldSave = false;
+        lock (_saveConfigLock)
+        {
+            if (_configSavePending && (force || DateTime.UtcNow >= _configSaveDueUtc))
+            {
+                _configSavePending = false;
+                _configSaveDueUtc = DateTime.MaxValue;
+                shouldSave = true;
+            }
+        }
+        if (shouldSave)
+            _pi.SavePluginConfig(_config);
     }
 
     /// <summary>设置窗口「恢复默认窗口位置与大小」按钮的回调：转交主窗口处理（此时主窗口早已构造完成）。</summary>
@@ -282,10 +329,17 @@ public sealed class Plugin : IDalamudPlugin
         _mainWindow.ResetWindowGeometryToDefault();
     }
 
+    private void OpenGuideTourFromSettings()
+    {
+        _mainWindow.IsOpen = true;
+        _mainWindow.OpenGuideTourFromSettings();
+    }
+
     public void Dispose()
     {
-        // 先把主窗口尚未到防抖时间的拖拽/缩放立即落盘（此后窗口不再绘制，不会再有机会保存）。
+        // 先把主窗口尚未到防抖时间的拖拽/缩放以及待落盘的配置立即刷盘（此后窗口不再绘制，不会再有机会保存）。
         _mainWindow.FlushWindowGeometryOnUnload();
+        FlushPendingConfigSave(force: true);
 
         _commands.RemoveHandler(CmdMain);
         _commands.RemoveHandler(CmdShort);

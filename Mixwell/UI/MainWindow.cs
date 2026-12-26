@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     private readonly Action _openInbox;
     private readonly Action _openSettings;
     private readonly Action _saveConfig;
+    private readonly Action _scheduleSaveConfig;
     private readonly PresetService _presetService;
     private readonly DynamicPriorityModule? _dynamicPriorityModule;
     private readonly WardrobeSlotService _wardrobe;
@@ -74,7 +75,9 @@ public sealed partial class MainWindow : Window
     private readonly ITargetManager _targetManager;
     private readonly string _brandIconPath;
 
+    private bool _proDiagnosticView;
     private string _selectedModDir = "";
+    private string _proCtxModDir = "";
     private string _inspectorModDir = "";
     private int _activePreviewIdx;
     private string _searchQuery = "";
@@ -88,6 +91,19 @@ public sealed partial class MainWindow : Window
     private bool _showLeftSidebar = true;
     private bool _showRightInspector = true;
     private readonly Dictionary<string, string> _tagInputs = new(StringComparer.OrdinalIgnoreCase);
+
+    // 专业模式每帧渲染缓存（仅在 DataRevision / 预览版本号 / 筛选条件变化时重算）
+    private string _proFilterCacheKey = string.Empty;
+    private IReadOnlyList<ModEntry> _proFilteredCache = Array.Empty<ModEntry>();
+    private long _proFilteredCacheVersion;
+    private long _proQuickCountsDataRev = -1;
+    private long _proQuickCountsPreviewRev = -1;
+    private int _proQuickCountsNewImportCount = -1;
+    private readonly int[] _proQuickCounts = new int[5];
+    private long _proSidebarCacheRev = -1;
+    private bool _proSidebarCacheOnlyWearable;
+    private List<(string Category, int Count)> _proSidebarCategoryGroups = new();
+    private List<(string Tag, int Count)> _proSidebarTagGroups = new();
 
     public MainWindow(
         Configuration config,
@@ -110,7 +126,8 @@ public sealed partial class MainWindow : Window
         IPluginLog log,
         SimpleHeelsAdapter? simpleHeels = null,
         CustomizePlusAdapter? customizePlus = null,
-        string? pluginDir = null)
+        string? pluginDir = null,
+        Action? scheduleSaveConfig = null)
         : base("Mixwell###MixwellMainWindow")
     {
         _ = selfTest;
@@ -141,6 +158,7 @@ public sealed partial class MainWindow : Window
         _openInbox = openInbox;
         _openSettings = openSettings;
         _saveConfig = saveConfig;
+        _scheduleSaveConfig = scheduleSaveConfig ?? saveConfig;
         _presetService = presetService;
         _objectTable = objectTable;
         _targetManager = targetManager;
@@ -205,16 +223,47 @@ public sealed partial class MainWindow : Window
         _openSettings();
     }
 
+    /// <summary>供设置窗口调用：切回衣橱并启动 7 步新手引导。</summary>
+    public void OpenGuideTourFromSettings()
+    {
+        _proDiagnosticView = false;
+        if (!_guideTourActive)
+            ToggleGuideTour();
+    }
+
     public override void Draw()
     {
         // 首次绘制（或重开后的首次绘制）：只做一次位置/大小恢复或默认靠右停靠，此后切分类/切模式绝不再挪窗。
         InitializeWindowGeometryOnce();
-        // 主窗口外框主题已在 PreDraw()/PostDraw() 成对压入/弹出；这里只专注展示纯粹的 Mixwell 衣橱界面。
-        DrawWardrobe();
+        // 主窗口外框主题已在 PreDraw()/PostDraw() 成对压入/弹出。
+        if (_proDiagnosticView)
+        {
+            DrawProDiagnosticBanner();
+            DrawLibraryTab();
+        }
+        else
+        {
+            DrawWardrobe();
+        }
         DrawWorkspaceModals();
         DrawToastIfDue();
         // 必须在主窗口上下文内、所有子窗口/弹窗成对关闭之后采样：记录用户手动拖拽与缩放的最终几何并启动防抖保存。
         CaptureWindowGeometryForAutoSave();
+    }
+
+    private void DrawProDiagnosticBanner()
+    {
+        using (UiTheme.PushPillButton(ButtonKind.Primary))
+        {
+            if (ImGui.Button("← 返回时尚衣橱##BackToWardrobe", new Vector2(0f, 26f)))
+                _proDiagnosticView = false;
+        }
+        ImGui.SameLine(0f, 10f);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(UiTheme.Primary, "高级排查视图");
+        ImGui.SameLine(0f, 6f);
+        ImGui.TextDisabled("· 查看原始优先级、同路径冲突详情与自定义标签");
+        ImGui.Separator();
     }
 
     /// <summary>获取当前主视口的工作区（排除任务栏）；视口尚不可用时回退到 IO.DisplaySize。</summary>
@@ -413,21 +462,21 @@ public sealed partial class MainWindow : Window
         if (showLeft)
         {
             ImGui.BeginChild("MixwellLeft", new Vector2(leftWidth, contentHeight), true);
-            DrawLeftSidebar(allMods);
-            ImGui.EndChild();
+            try { DrawLeftSidebar(allMods); }
+            finally { ImGui.EndChild(); }
             ImGui.SameLine();
         }
 
         ImGui.BeginChild("MixwellCenter", new Vector2(showRight ? centerWidth : 0f, contentHeight), true);
-        DrawCenterGrid(filtered);
-        ImGui.EndChild();
+        try { DrawCenterGrid(filtered); }
+        finally { ImGui.EndChild(); }
 
         if (showRight)
         {
             ImGui.SameLine();
             ImGui.BeginChild("MixwellRight", new Vector2(0f, contentHeight), true);
-            DrawRightInspector(ResolveSelected(filtered));
-            ImGui.EndChild();
+            try { DrawRightInspector(ResolveSelected(filtered)); }
+            finally { ImGui.EndChild(); }
         }
 
         DrawStatusBar(allMods);
@@ -444,6 +493,12 @@ public sealed partial class MainWindow : Window
 
     private IReadOnlyList<ModEntry> ApplyFilters(IReadOnlyList<ModEntry> allMods)
     {
+        long dataRev = _indexService.DataRevision;
+        long previewRev = _quickFilterMode == 3 ? _previewCache.Revision : 0;
+        string key = $"{dataRev}|{previewRev}|{_config.OnlyGlamourerWearableMods}|{_selectedCategory}|{_selectedCustomTag}|{_quickFilterMode}|{_sortMode}|{_searchQuery}|{_config.NewImportedMods.Count}";
+        if (string.Equals(_proFilterCacheKey, key, StringComparison.Ordinal))
+            return _proFilteredCache;
+
         IEnumerable<ModEntry> query = allMods;
 
         if (!string.IsNullOrEmpty(_selectedCategory))
@@ -478,7 +533,7 @@ public sealed partial class MainWindow : Window
         if (search.Length > 0)
             query = query.Where(m => MatchesSearch(m, search));
 
-        return _sortMode switch
+        _proFilteredCache = _sortMode switch
         {
             1 => query.OrderByDescending(m => m.IsEnabled)
                 .ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).ToList(),
@@ -490,6 +545,9 @@ public sealed partial class MainWindow : Window
                 .ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).ToList(),
             _ => query.OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).ToList(),
         };
+        _proFilterCacheKey = key;
+        _proFilteredCacheVersion++;
+        return _proFilteredCache;
     }
 
     private bool MatchesSearch(ModEntry mod, string search)
@@ -531,6 +589,7 @@ public sealed partial class MainWindow : Window
     // ---------------------------------------------------------------------
     private void DrawTopToolbar(IReadOnlyList<ModEntry> allMods, IReadOnlyList<ModEntry> filtered)
     {
+        _ = filtered;
         float avail = ImGui.GetContentRegionAvail().X;
         float gap = ImGui.GetStyle().ItemSpacing.X;
 
@@ -590,7 +649,7 @@ public sealed partial class MainWindow : Window
                 _searchQuery = "";
         }
 
-        // 收件箱（窄窗自动换行，不裁切）
+        // 收件箱（专业排查视图精简掉重复的「批量拍封面」，拍图统一在衣橱或设置页操作）
         if (!compactTop)
             ImGui.SameLine();
         using (UiTheme.PushButton(_inbox.PendingCount > 0 ? ButtonKind.Amber : ButtonKind.Secondary))
@@ -637,14 +696,30 @@ public sealed partial class MainWindow : Window
         float rowStartX = ImGui.GetCursorPosX();
         float rowStartY = ImGui.GetCursorPosY();
 
-        int[] quickCounts =
+        long curDataRev = _indexService.DataRevision;
+        long curPrevRev = _previewCache.Revision;
+        int curNewCount = _config.NewImportedMods.Count;
+        if (_proQuickCountsDataRev != curDataRev || _proQuickCountsPreviewRev != curPrevRev || _proQuickCountsNewImportCount != curNewCount)
         {
-            allMods.Count,
-            allMods.Count(m => m.IsEnabled),
-            allMods.Count(m => m.ConflictingModDirs.Count > 0),
-            allMods.Count(m => !_previewCache.HasAnyPreview(m.DirectoryName)),
-            allMods.Count(m => _config.NewImportedMods.Contains(m.DirectoryName)),
-        };
+            int enabledCnt = 0, conflictCnt = 0, missingPrevCnt = 0, newImpCnt = 0;
+            for (int i = 0; i < allMods.Count; i++)
+            {
+                var m = allMods[i];
+                if (m.IsEnabled) enabledCnt++;
+                if (m.ConflictingModDirs.Count > 0) conflictCnt++;
+                if (!_previewCache.HasAnyPreview(m.DirectoryName)) missingPrevCnt++;
+                if (_config.NewImportedMods.Contains(m.DirectoryName)) newImpCnt++;
+            }
+            _proQuickCounts[0] = allMods.Count;
+            _proQuickCounts[1] = enabledCnt;
+            _proQuickCounts[2] = conflictCnt;
+            _proQuickCounts[3] = missingPrevCnt;
+            _proQuickCounts[4] = newImpCnt;
+            _proQuickCountsDataRev = curDataRev;
+            _proQuickCountsPreviewRev = curPrevRev;
+            _proQuickCountsNewImportCount = curNewCount;
+        }
+        int[] quickCounts = _proQuickCounts;
 
         for (int i = 0; i < QuickFilterLabels.Length; i++)
         {
@@ -702,8 +777,10 @@ public sealed partial class MainWindow : Window
         if (ImGui.SliderFloat("##CardSizeSlider", ref cardWidth, 160f, 380f, "%.0f px"))
         {
             _config.CardWidth = Math.Clamp(cardWidth, 160f, 380f);
-            _saveConfig();
+            _scheduleSaveConfig();
         }
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            _saveConfig();
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("拖动调整图库封面卡片宽度（160 ~ 380 px）。");
     }
@@ -723,76 +800,106 @@ public sealed partial class MainWindow : Window
     // ---------------------------------------------------------------------
     // 左侧分类栏：智能分类 + 自定义标签（显存/索引信息移到状态栏）
     // ---------------------------------------------------------------------
-    private void DrawLeftSidebar(IReadOnlyList<ModEntry> allMods)
+    private void EnsureProSidebarCache(IReadOnlyList<ModEntry> allMods)
     {
-        DrawSectionHeading("智能分类");
+        long rev = _indexService.DataRevision;
+        bool onlyWearable = _config.OnlyGlamourerWearableMods;
+        if (_proSidebarCacheRev == rev && _proSidebarCacheOnlyWearable == onlyWearable)
+            return;
 
-        if (_config.OnlyGlamourerWearableMods)
+        _proSidebarCategoryGroups.Clear();
+        if (onlyWearable)
         {
-            // 精简收录：只展示可穿戴分类，特效/动作/UI/音效/体型皮肤/其他等杂项不再占位置。
-            var wearableGroups = new List<(string Category, int Count)>();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < allMods.Count; i++)
+            {
+                var cats = allMods[i].Categories;
+                if (cats == null) continue;
+                for (int c = 0; c < cats.Count; c++)
+                {
+                    var cat = cats[c];
+                    if (string.IsNullOrWhiteSpace(cat)) continue;
+                    counts[cat] = counts.TryGetValue(cat, out int cnt) ? cnt + 1 : 1;
+                }
+            }
             foreach (var category in WearableCategoryOrder)
             {
-                int count = allMods.Count(m => HasCategory(m, category));
-                if (count > 0)
-                    wearableGroups.Add((category, count));
-            }
-
-            if (!string.IsNullOrEmpty(_selectedCategory) && !wearableGroups.Any(g => g.Category.Equals(_selectedCategory, StringComparison.OrdinalIgnoreCase)))
-                _selectedCategory = "";
-
-            DrawSidebarFilterRow("全部", allMods.Count, string.IsNullOrEmpty(_selectedCategory), "side_cat_all", () => _selectedCategory = "");
-            foreach (var group in wearableGroups)
-            {
-                string category = group.Category;
-                DrawSidebarFilterRow(category, group.Count, _selectedCategory.Equals(category, StringComparison.OrdinalIgnoreCase), $"side_cat_{category}", () => _selectedCategory = category);
+                if (counts.TryGetValue(category, out int count) && count > 0)
+                    _proSidebarCategoryGroups.Add((category, count));
             }
         }
         else
         {
-            var groups = allMods
-                .GroupBy(GetPrimaryCategory)
-                .OrderByDescending(g => g.Count())
-                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            if (!string.IsNullOrEmpty(_selectedCategory) && !groups.Any(g => g.Key.Equals(_selectedCategory, StringComparison.OrdinalIgnoreCase)))
-                _selectedCategory = "";
-
-            DrawSidebarFilterRow("全部模组", allMods.Count, string.IsNullOrEmpty(_selectedCategory), "side_cat_all", () => _selectedCategory = "");
-            foreach (var group in groups)
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < allMods.Count; i++)
             {
-                string category = group.Key;
-                DrawSidebarFilterRow(category, group.Count(), _selectedCategory.Equals(category, StringComparison.OrdinalIgnoreCase), $"side_cat_{category}", () => _selectedCategory = category);
+                string cat = GetPrimaryCategory(allMods[i]);
+                counts[cat] = counts.TryGetValue(cat, out int cnt) ? cnt + 1 : 1;
             }
+            _proSidebarCategoryGroups = counts
+                .OrderByDescending(g => g.Value)
+                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(g => (g.Key, g.Value))
+                .ToList();
         }
 
-        ImGui.Dummy(new Vector2(0f, 4f));
-        DrawSectionHeading("自定义标签");
-
         var tagCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var mod in allMods)
+        for (int i = 0; i < allMods.Count; i++)
         {
-            foreach (var tag in GetCustomTags(mod.DirectoryName))
+            foreach (var tag in GetCustomTags(allMods[i].DirectoryName))
             {
                 if (string.IsNullOrWhiteSpace(tag)) continue;
                 tagCounts[tag] = tagCounts.TryGetValue(tag, out int count) ? count + 1 : 1;
             }
         }
+        _proSidebarTagGroups = tagCounts
+            .OrderByDescending(p => p.Value)
+            .ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(p => (p.Key, p.Value))
+            .ToList();
 
-        if (!string.IsNullOrEmpty(_selectedCustomTag) && !tagCounts.ContainsKey(_selectedCustomTag))
+        _proSidebarCacheRev = rev;
+        _proSidebarCacheOnlyWearable = onlyWearable;
+    }
+
+    private void DrawLeftSidebar(IReadOnlyList<ModEntry> allMods)
+    {
+        EnsureProSidebarCache(allMods);
+        DrawSectionHeading("智能分类");
+
+        if (!string.IsNullOrEmpty(_selectedCategory)
+            && !_proSidebarCategoryGroups.Any(g => g.Category.Equals(_selectedCategory, StringComparison.OrdinalIgnoreCase)))
+        {
+            _selectedCategory = "";
+        }
+
+        string allLabel = _config.OnlyGlamourerWearableMods ? "全部" : "全部模组";
+        DrawSidebarFilterRow(allLabel, allMods.Count, string.IsNullOrEmpty(_selectedCategory), "side_cat_all", () => _selectedCategory = "");
+        for (int i = 0; i < _proSidebarCategoryGroups.Count; i++)
+        {
+            var (category, count) = _proSidebarCategoryGroups[i];
+            DrawSidebarFilterRow(category, count, _selectedCategory.Equals(category, StringComparison.OrdinalIgnoreCase), $"side_cat_{category}", () => _selectedCategory = category);
+        }
+
+        ImGui.Dummy(new Vector2(0f, 4f));
+        DrawSectionHeading("自定义标签");
+
+        if (!string.IsNullOrEmpty(_selectedCustomTag)
+            && !_proSidebarTagGroups.Any(t => t.Tag.Equals(_selectedCustomTag, StringComparison.OrdinalIgnoreCase)))
+        {
             _selectedCustomTag = null;
+        }
 
-        if (tagCounts.Count == 0)
+        if (_proSidebarTagGroups.Count == 0)
         {
             ImGui.TextDisabled("暂无自定义标签");
         }
         else
         {
-            foreach (var pair in tagCounts.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            for (int i = 0; i < _proSidebarTagGroups.Count; i++)
             {
-                string tag = pair.Key;
-                DrawSidebarFilterRow($"# {tag}", pair.Value, string.Equals(_selectedCustomTag, tag, StringComparison.OrdinalIgnoreCase), $"side_tag_{tag}", () => _selectedCustomTag = tag);
+                var (tag, count) = _proSidebarTagGroups[i];
+                DrawSidebarFilterRow($"# {tag}", count, string.Equals(_selectedCustomTag, tag, StringComparison.OrdinalIgnoreCase), $"side_tag_{tag}", () => _selectedCustomTag = tag);
             }
         }
 
@@ -887,11 +994,17 @@ public sealed partial class MainWindow : Window
         ImGui.Dummy(new Vector2(0f, 2f));
 
         ImGui.BeginChild("MixwellCardScroll", new Vector2(0f, 0f), false, ImGuiWindowFlags.None);
-        if (filtered.Count == 0)
-            DrawEmptyGridPlaceholder();
-        else
-            DrawCards(filtered);
-        ImGui.EndChild();
+        try
+        {
+            if (filtered.Count == 0)
+                DrawEmptyGridPlaceholder();
+            else
+                DrawCards(filtered);
+        }
+        finally
+        {
+            ImGui.EndChild();
+        }
     }
 
     private static float GetThumbHeight(float cardWidth)
@@ -919,40 +1032,59 @@ public sealed partial class MainWindow : Window
     {
         float cardW = Math.Clamp(_config.CardWidth, 160f, 380f);
         float availW = MathF.Max(cardW, ImGui.GetContentRegionAvail().X);
+        float availH = MathF.Max(120f, ImGui.GetWindowHeight());
         int cols = Math.Max(1, (int)((availW + CardGapX) / (cardW + CardGapX)));
         float actualW = (availW - (cols - 1) * CardGapX) / cols;
         float cardH = GetCardHeight(actualW);
         int rows = (filtered.Count + cols - 1) / cols;
         float rowPitch = cardH + CardGapY;
-        float spacingY = ImGui.GetStyle().ItemSpacing.Y;
 
-        unsafe
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        float scrollY = ImGui.GetScrollY();
+        int firstRow = Math.Max(0, (int)MathF.Floor(scrollY / rowPitch) - 1);
+        int lastRow = Math.Min(rows - 1, (int)MathF.Ceiling((scrollY + availH) / rowPitch) + 1);
+        bool openContextPopup = false;
+
+        for (int row = firstRow; row <= lastRow; row++)
         {
-            var clipper = ImGui.ImGuiListClipper();
-            clipper.Begin(rows, rowPitch);
-            while (clipper.Step())
+            float rowY = origin.Y + row * rowPitch;
+            for (int col = 0; col < cols; col++)
             {
-                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
-                {
-                    Vector2 rowStart = ImGui.GetCursorScreenPos();
-                    for (int col = 0; col < cols; col++)
-                    {
-                        int index = row * cols + col;
-                        if (index >= filtered.Count) break;
-                        Vector2 pos = rowStart + new Vector2(col * (actualW + CardGapX), 0f);
-                        DrawModCard(filtered[index], pos, actualW, cardH);
-                    }
-
-                    ImGui.SetCursorScreenPos(rowStart);
-                    ImGui.Dummy(new Vector2(actualW, MathF.Max(1f, rowPitch - spacingY)));
-                }
+                int index = row * cols + col;
+                if (index >= filtered.Count) break;
+                Vector2 pos = new(origin.X + col * (actualW + CardGapX), rowY);
+                if (DrawModCard(filtered[index], pos, actualW, cardH))
+                    openContextPopup = true;
             }
-            clipper.Destroy();
         }
+
+        if (openContextPopup)
+            ImGui.OpenPopup("ModCardContext");
+
+        if (ImGui.BeginPopup("ModCardContext"))
+        {
+            try
+            {
+                var ctxMod = filtered.FirstOrDefault(m => string.Equals(m.DirectoryName, _proCtxModDir, StringComparison.OrdinalIgnoreCase))
+                    ?? _indexService.FindByDir(_proCtxModDir);
+                if (ctxMod != null)
+                    DrawCardContextMenu(ctxMod);
+                else
+                    ImGui.CloseCurrentPopup();
+            }
+            finally
+            {
+                ImGui.EndPopup();
+            }
+        }
+
+        ImGui.SetCursorScreenPos(origin);
+        ImGui.Dummy(new Vector2(actualW, MathF.Max(1f, rows * rowPitch)));
     }
 
-    private void DrawModCard(ModEntry mod, Vector2 cardMin, float cardW, float cardH)
+    private bool DrawModCard(ModEntry mod, Vector2 cardMin, float cardW, float cardH)
     {
+        bool requestedContextMenu = false;
         ImGui.SetCursorScreenPos(cardMin);
         ImGui.PushID(mod.DirectoryName);
         try
@@ -978,13 +1110,8 @@ public sealed partial class MainWindow : Window
             if (rightClicked)
             {
                 SelectMod(mod);
-                ImGui.OpenPopup("ModCardContext");
-            }
-
-            if (ImGui.BeginPopup("ModCardContext"))
-            {
-                DrawCardContextMenu(mod);
-                ImGui.EndPopup();
+                _proCtxModDir = mod.DirectoryName;
+                requestedContextMenu = true;
             }
 
             var dl = ImGui.GetWindowDrawList();
@@ -1112,6 +1239,7 @@ public sealed partial class MainWindow : Window
         {
             ImGui.PopID();
         }
+        return requestedContextMenu;
     }
 
     private static string GetCardSubtitle(ModEntry mod)
@@ -1129,9 +1257,20 @@ public sealed partial class MainWindow : Window
         return GetPrimaryCategory(mod);
     }
 
+    private bool IsTryingModInWardrobe(ModEntry mod)
+    {
+        if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) return false;
+        foreach (var kv in _wardrobe.ActiveTemporaryMods)
+        {
+            if (string.Equals(kv.Value, mod.DirectoryName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private void DrawCardContextMenu(ModEntry mod)
     {
-        bool isTryingThis = string.Equals(_autoCapture.ActiveTryOnModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase);
+        bool isTryingThis = IsTryingModInWardrobe(mod);
 
         if (ImGui.MenuItem(IsFavoriteMod(mod) ? "取消收藏 ★" : "收藏 ★"))
         {
@@ -1140,16 +1279,16 @@ public sealed partial class MainWindow : Window
         }
         ImGui.Separator();
 
-        if (ImGui.MenuItem(isTryingThis ? "结束试穿并还原" : "Glamourer 一键试穿"))
+        if (ImGui.MenuItem(isTryingThis ? "结束试穿并还原" : "衣橱临时试穿"))
         {
             ToggleTryOn(mod);
             ImGui.CloseCurrentPopup();
         }
 
-        if (!isTryingThis && !string.IsNullOrEmpty(_autoCapture.ActiveTryOnModDir) && ImGui.MenuItem("结束当前试穿并还原"))
+        if (!isTryingThis && _wardrobe.ActiveTemporaryMods.Count > 0 && ImGui.MenuItem("还原当前全部临时试穿"))
         {
-            _autoCapture.EndTryOn();
-            SetToast("已结束试穿并还原原始外观。");
+            _wardrobe.RestoreBeforeWardrobe(out var fb);
+            SetToast(string.IsNullOrWhiteSpace(fb) ? "已结束试穿并还原原始外观。" : fb);
             ImGui.CloseCurrentPopup();
         }
 
@@ -1353,7 +1492,7 @@ public sealed partial class MainWindow : Window
 
     private void DrawInspectorMainActions(ModEntry mod, float width)
     {
-        bool isTryingThis = string.Equals(_autoCapture.ActiveTryOnModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase);
+        bool isTryingThis = IsTryingModInWardrobe(mod);
         string tryLabel = GetTryOnLabel(mod, isTryingThis);
 
         bool tryClicked;
@@ -1425,36 +1564,56 @@ public sealed partial class MainWindow : Window
     private void DrawInspectorTabs(ModEntry mod)
     {
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(6f, 4f));
-        if (ImGui.BeginTabBar("InspectorTabs"))
+        try
         {
-            if (ImGui.BeginTabItem("概览与装备"))
+            if (ImGui.BeginTabBar("InspectorTabs"))
             {
-                if (ImGui.BeginChild("##InspectorOverview", new Vector2(0f, 0f), false, ImGuiWindowFlags.None))
-                    DrawOverviewTab(mod);
-                ImGui.EndChild();
-                ImGui.EndTabItem();
-            }
+                try
+                {
+                    if (ImGui.BeginTabItem("概览与装备"))
+                    {
+                        try
+                        {
+                            bool open = ImGui.BeginChild("##InspectorOverview", new Vector2(0f, 0f), false, ImGuiWindowFlags.None);
+                            try { if (open) DrawOverviewTab(mod); }
+                            finally { ImGui.EndChild(); }
+                        }
+                        finally { ImGui.EndTabItem(); }
+                    }
 
-            if (ImGui.BeginTabItem("选项与优先级"))
-            {
-                if (ImGui.BeginChild("##InspectorOptions", new Vector2(0f, 0f), false, ImGuiWindowFlags.None))
-                    DrawOptionsTab(mod);
-                ImGui.EndChild();
-                ImGui.EndTabItem();
-            }
+                    if (ImGui.BeginTabItem("选项与优先级"))
+                    {
+                        try
+                        {
+                            bool open = ImGui.BeginChild("##InspectorOptions", new Vector2(0f, 0f), false, ImGuiWindowFlags.None);
+                            try { if (open) DrawOptionsTab(mod); }
+                            finally { ImGui.EndChild(); }
+                        }
+                        finally { ImGui.EndTabItem(); }
+                    }
 
-            string conflictLabel = mod.ConflictingModDirs.Count > 0 ? $"冲突管理 ({mod.ConflictingModDirs.Count})" : "冲突管理";
-            if (ImGui.BeginTabItem($"{conflictLabel}##InspectorConflicts"))
-            {
-                if (ImGui.BeginChild("##InspectorConflictsBody", new Vector2(0f, 0f), false, ImGuiWindowFlags.None))
-                    DrawConflictsTab(mod);
-                ImGui.EndChild();
-                ImGui.EndTabItem();
+                    string conflictLabel = mod.ConflictingModDirs.Count > 0 ? $"冲突管理 ({mod.ConflictingModDirs.Count})" : "冲突管理";
+                    if (ImGui.BeginTabItem($"{conflictLabel}##InspectorConflicts"))
+                    {
+                        try
+                        {
+                            bool open = ImGui.BeginChild("##InspectorConflictsBody", new Vector2(0f, 0f), false, ImGuiWindowFlags.None);
+                            try { if (open) DrawConflictsTab(mod); }
+                            finally { ImGui.EndChild(); }
+                        }
+                        finally { ImGui.EndTabItem(); }
+                    }
+                }
+                finally
+                {
+                    ImGui.EndTabBar();
+                }
             }
-
-            ImGui.EndTabBar();
         }
-        ImGui.PopStyleVar();
+        finally
+        {
+            ImGui.PopStyleVar();
+        }
     }
 
     private void DrawOverviewTab(ModEntry mod)
@@ -1706,36 +1865,88 @@ public sealed partial class MainWindow : Window
 
             ImGui.Dummy(new Vector2(0f, 2f));
 
-            float rowW = MathF.Max(120f, ImGui.GetContentRegionAvail().X);
-            float quickW = MathF.Floor((rowW - gap * 2f) / 3f);
-            bool setTop, setZero, setBottom;
-            using (UiTheme.PushButton(ButtonKind.Secondary))
+            // 收集实际冲突项并计算冲突避让优先级（替代无脑 99999，避免把大量 Mod 堆在 99999 再次冲突）
+            var conflictEntries = new List<ModEntry>();
+            int maxConflictPriority = int.MinValue;
+            int minConflictPriority = int.MaxValue;
+            if (mod.ConflictingModDirs.Count > 0)
             {
-                setTop = ImGui.Button("置顶##PriorityTop", new Vector2(quickW, 28f));
+                var allSnap = _indexService.GetAllEntriesSnapshot();
+                var dirSet = new HashSet<string>(mod.ConflictingModDirs, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < allSnap.Count; i++)
+                {
+                    var other = allSnap[i];
+                    if (other == null || !dirSet.Contains(other.DirectoryName)) continue;
+                    conflictEntries.Add(other);
+                    if (other.Priority > maxConflictPriority) maxConflictPriority = other.Priority;
+                    if (other.Priority < minConflictPriority) minConflictPriority = other.Priority;
+                }
             }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("设为 99999：几乎总是压过其他冲突项。");
+
+            bool hasConflicts = conflictEntries.Count > 0;
+            int aboveTarget = hasConflicts ? Math.Clamp(maxConflictPriority + 1, -99999, 99999) : mod.Priority;
+            int belowTarget = hasConflicts ? Math.Clamp(minConflictPriority - 1, -99999, 99999) : 0;
+
+            float rowW = MathF.Max(120f, ImGui.GetContentRegionAvail().X);
+            float aboveW = MathF.Floor(rowW * 0.48f);
+            float otherW = MathF.Floor((rowW - aboveW - gap * 2f) * 0.5f);
+
+            bool setAbove, setZero, setBelow;
+            using (UiTheme.PushButton(hasConflicts && mod.IsShadowedByConflict ? ButtonKind.Primary : ButtonKind.Secondary))
+            {
+                string aboveLabel = hasConflicts ? $"高于冲突项 ({aboveTarget})##PriorityAbove" : "无冲突##PriorityAbove";
+                ImGui.BeginDisabled(!hasConflicts || mod.Priority > maxConflictPriority);
+                try { setAbove = ImGui.Button(aboveLabel, new Vector2(aboveW, 28f)); }
+                finally { ImGui.EndDisabled(); }
+            }
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            {
+                if (!hasConflicts)
+                    ImGui.SetTooltip("当前没有同路径冲突项，无需盲目拉高优先级。");
+                else if (mod.Priority > maxConflictPriority)
+                    ImGui.SetTooltip($"当前优先级 ({mod.Priority}) 已高于全部 {conflictEntries.Count} 个冲突项（最高 {maxConflictPriority}）。");
+                else
+                    ImGui.SetTooltip($"一键设置为「最高冲突项 + 1 = {aboveTarget}」（避免把大量 Mod 堆在 99999）。");
+            }
+
             ImGui.SameLine();
             using (UiTheme.PushButton(ButtonKind.Secondary))
             {
-                setZero = ImGui.Button("归零##PriorityZero", new Vector2(quickW, 28f));
+                setZero = ImGui.Button("归零 (0)##PriorityZero", new Vector2(otherW, 28f));
             }
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("恢复为 Penumbra 默认优先级 0。");
+
             ImGui.SameLine();
             using (UiTheme.PushButton(ButtonKind.Secondary))
             {
-                setBottom = ImGui.Button("置底##PriorityBottom", new Vector2(quickW, 28f));
+                ImGui.BeginDisabled(!hasConflicts || mod.Priority < minConflictPriority);
+                try { setBelow = ImGui.Button("低于冲突##PriorityBelow", new Vector2(otherW, 28f)); }
+                finally { ImGui.EndDisabled(); }
             }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("设为 -99999：让其他冲突项优先于本 Mod。");
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            {
+                ImGui.SetTooltip(hasConflicts
+                    ? $"设为「最低冲突项 - 1 = {belowTarget}」，让其他冲突项优先于本 Mod。"
+                    : "当前无冲突项。");
+            }
 
-            if (setTop)
-                ApplyModPriority(mod, 99999);
+            if (setAbove && hasConflicts)
+                ApplyModPriority(mod, aboveTarget);
             else if (setZero)
                 ApplyModPriority(mod, 0);
-            else if (setBottom)
-                ApplyModPriority(mod, -99999);
+            else if (setBelow && hasConflicts)
+                ApplyModPriority(mod, belowTarget);
+
+            if (hasConflicts)
+            {
+                ImGui.Dummy(new Vector2(0f, 2f));
+                ImGui.PushTextWrapPos(0f);
+                var preview = string.Join("、", conflictEntries.OrderByDescending(c => c.Priority).Take(3).Select(c => $"{c.DisplayName}({c.Priority})"));
+                string more = conflictEntries.Count > 3 ? $" 等共 {conflictEntries.Count} 项" : string.Empty;
+                ImGui.TextColored(mod.IsShadowedByConflict ? UiTheme.Amber : UiTheme.TextMuted, $"当前冲突：{preview}{more}");
+                ImGui.PopTextWrapPos();
+            }
 
             ImGui.Dummy(new Vector2(0f, 4f));
             DrawSectionHeading("Penumbra 子选项");
@@ -1906,76 +2117,80 @@ public sealed partial class MainWindow : Window
                 _lightboxOpenRequested = false;
                 return;
             }
-
-            string fileName = Path.GetFileName(_lightboxImagePath);
-            IDalamudTextureWrap? wrap = _previewCache.GetThumbnailWrap(_lightboxImagePath);
-
-            // 目标框取主视口 78%（小屏兜底 640×560），限制最大放大倍率为 1.5x（避免旧版低分辨率缩略图被强拉 3 倍发糊）。
-            Vector2 imageSize = Vector2.Zero;
-            if (wrap != null && wrap.Width > 0 && wrap.Height > 0)
+            try
             {
-                float maxW = MathF.Max(640f, vp.X * 0.78f);
-                float maxH = MathF.Max(560f, vp.Y * 0.78f);
-                float scale = MathF.Min(maxW / wrap.Width, maxH / wrap.Height);
-                scale = Math.Clamp(scale, 0.2f, 1.5f);
-                imageSize = new Vector2(wrap.Width * scale, wrap.Height * scale);
-            }
+                string fileName = Path.GetFileName(_lightboxImagePath);
+                IDalamudTextureWrap? wrap = _previewCache.GetThumbnailWrap(_lightboxImagePath);
 
-            const float closeW = 50f;
-            const float headerH = 26f;
-            float contentW = MathF.Max(360f, imageSize.X);
-            Vector2 rowStart = ImGui.GetCursorScreenPos();
-
-            // 顶部标题行：左侧「封面高清预览」+ 分辨率信息，右侧干净的「关闭」按钮（避免 ✕ 缺字成 =）。
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(UiTheme.Primary, "封面高清预览");
-            if (wrap != null && wrap.Width > 0 && wrap.Height > 0)
-            {
-                ImGui.SameLine();
-                ImGui.TextDisabled($"· {wrap.Width}×{wrap.Height}");
-            }
-
-            ImGui.SetCursorScreenPos(new Vector2(rowStart.X + contentW - closeW, rowStart.Y));
-            bool closeRequested = false;
-            using (UiTheme.PushButton(ButtonKind.Secondary))
-            {
-                if (ImGui.Button("关闭##LightboxClose", new Vector2(closeW, headerH)))
-                    closeRequested = true;
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("关闭预览（Esc）");
-            ImGui.Separator();
-
-            if (wrap == null)
-            {
-                Vector2 boxTopLeft = ImGui.GetCursorScreenPos();
-                ImGui.Dummy(new Vector2(contentW, 100f));
-                DrawCenteredText(ImGui.GetWindowDrawList(), "无法加载该图片。", boxTopLeft.X + contentW * 0.5f, boxTopLeft.Y + (100f - ImGui.GetTextLineHeight()) * 0.5f, UiTheme.Coral);
-            }
-            else
-            {
-                Vector2 imageTopLeft = ImGui.GetCursorScreenPos();
-                float offsetX = MathF.Max(0f, (contentW - imageSize.X) * 0.5f);
-                ImGui.SetCursorScreenPos(new Vector2(imageTopLeft.X + offsetX, imageTopLeft.Y));
-                ImGui.Image(wrap.Handle, imageSize);
-                bool imageHovered = ImGui.IsItemHovered();
-                if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
-                    closeRequested = true;
-                if (imageHovered)
+                // 目标框取主视口 78%（小屏兜底 640×560），限制最大放大倍率为 1.5x（避免旧版低分辨率缩略图被强拉 3 倍发糊）。
+                Vector2 imageSize = Vector2.Zero;
+                if (wrap != null && wrap.Width > 0 && wrap.Height > 0)
                 {
-                    ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-                    ImGui.SetTooltip("点击图片关闭高清预览");
+                    float maxW = MathF.Max(640f, vp.X * 0.78f);
+                    float maxH = MathF.Max(560f, vp.Y * 0.78f);
+                    float scale = MathF.Min(maxW / wrap.Width, maxH / wrap.Height);
+                    scale = Math.Clamp(scale, 0.2f, 1.5f);
+                    imageSize = new Vector2(wrap.Width * scale, wrap.Height * scale);
+                }
+
+                const float closeW = 50f;
+                const float headerH = 26f;
+                float contentW = MathF.Max(360f, imageSize.X);
+                Vector2 rowStart = ImGui.GetCursorScreenPos();
+
+                // 顶部标题行：左侧「封面高清预览」+ 分辨率信息，右侧干净的「关闭」按钮（避免 ✕ 缺字成 =）。
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextColored(UiTheme.Primary, "封面高清预览");
+                if (wrap != null && wrap.Width > 0 && wrap.Height > 0)
+                {
+                    ImGui.SameLine();
+                    ImGui.TextDisabled($"· {wrap.Width}×{wrap.Height}");
+                }
+
+                ImGui.SetCursorScreenPos(new Vector2(rowStart.X + contentW - closeW, rowStart.Y));
+                bool closeRequested = false;
+                using (UiTheme.PushButton(ButtonKind.Secondary))
+                {
+                    if (ImGui.Button("关闭##LightboxClose", new Vector2(closeW, headerH)))
+                        closeRequested = true;
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("关闭预览（Esc）");
+                ImGui.Separator();
+
+                if (wrap == null)
+                {
+                    Vector2 boxTopLeft = ImGui.GetCursorScreenPos();
+                    ImGui.Dummy(new Vector2(contentW, 100f));
+                    DrawCenteredText(ImGui.GetWindowDrawList(), "无法加载该图片。", boxTopLeft.X + contentW * 0.5f, boxTopLeft.Y + (100f - ImGui.GetTextLineHeight()) * 0.5f, UiTheme.Coral);
+                }
+                else
+                {
+                    Vector2 imageTopLeft = ImGui.GetCursorScreenPos();
+                    float offsetX = MathF.Max(0f, (contentW - imageSize.X) * 0.5f);
+                    ImGui.SetCursorScreenPos(new Vector2(imageTopLeft.X + offsetX, imageTopLeft.Y));
+                    ImGui.Image(wrap.Handle, imageSize);
+                    bool imageHovered = ImGui.IsItemHovered();
+                    if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+                        closeRequested = true;
+                    if (imageHovered)
+                    {
+                        ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                        ImGui.SetTooltip("点击图片关闭高清预览");
+                    }
+                }
+
+                if (closeRequested || ImGui.IsKeyPressed(ImGuiKey.Escape))
+                {
+                    _lightboxImagePath = "";
+                    _lightboxOpenRequested = false;
+                    ImGui.CloseCurrentPopup();
                 }
             }
-
-            if (closeRequested || ImGui.IsKeyPressed(ImGuiKey.Escape))
+            finally
             {
-                _lightboxImagePath = "";
-                _lightboxOpenRequested = false;
-                ImGui.CloseCurrentPopup();
+                ImGui.EndPopup();
             }
-
-            ImGui.EndPopup();
 
             if (!open)
             {
@@ -2074,25 +2289,28 @@ public sealed partial class MainWindow : Window
 
     private void ToggleTryOn(ModEntry mod)
     {
-        bool isTryingThis = string.Equals(_autoCapture.ActiveTryOnModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase);
+        bool isTryingThis = IsTryingModInWardrobe(mod);
         if (isTryingThis)
         {
-            _autoCapture.EndTryOn();
-            SetToast("已结束试穿并还原原始外观。");
+            _wardrobe.RestoreBeforeWardrobe(out var fb);
+            SetToast(string.IsNullOrWhiteSpace(fb) ? "已结束试穿并还原原始外观。" : fb);
             return;
         }
 
         if (_presetService.HasActiveOutfit)
             _presetService.ReleaseForModTryOn();
-        bool ok = _autoCapture.StartTryOn(mod, out string feedback);
-        SetToast(feedback, !ok);
+        bool ok = _wardrobe.ApplyModInScope(mod, WardrobeApplyScope.OutfitSet, _wardrobeCurrentRaceCode, out string feedback, out string? conflictWarning);
+        if (!string.IsNullOrWhiteSpace(conflictWarning))
+            feedback += $"（冲突：{conflictWarning}）";
+        SetToast(string.IsNullOrWhiteSpace(feedback) ? (ok ? $"已临时试穿「{mod.DisplayName}」" : "试穿失败") : feedback, !ok);
     }
 
     private void StartSingleCapture(ModEntry mod)
     {
         if (!_autoCapture.IsRunning && _presetService.HasActiveOutfit)
             _presetService.ReleaseForModTryOn();
-        bool ok = _autoCapture.StartSingleCapture(mod, out string feedback);
+        bool alreadyWearing = IsTryingModInWardrobe(mod);
+        bool ok = _autoCapture.StartSingleCapture(mod, out string feedback, scope: null, alreadyWearing: alreadyWearing);
         SetToast(feedback, !ok);
     }
 

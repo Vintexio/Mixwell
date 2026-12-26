@@ -279,6 +279,7 @@ public sealed partial class MainWindow
             ImGui.OpenPopup(ImportGlamourerPopupTitle);
         }
         if (_openNotePopup) { _openNotePopup = false; _noteFocusPending = true; ImGui.OpenPopup("编辑备注##WardrobeNotePopup"); }
+        if (_openCustomTagPopup) { _openCustomTagPopup = false; _customTagFocusPending = true; ImGui.OpenPopup("自定义标签##WardrobeCustomTagPopup"); }
         if (_openRenamePopup) { _openRenamePopup = false; _renameFocus = true; ImGui.OpenPopup("重命名套装##WardrobeRename"); }
         if (_openSaveOutfitPopup) { _openSaveOutfitPopup = false; _saveOutfitFocus = true; ImGui.OpenPopup("保存当前穿搭##WardrobeSaveOutfit"); }
         if (_openSaveCardPopup) { _openSaveCardPopup = false; _saveCardFocus = true; ImGui.OpenPopup("保存当前角色卡##WardrobeSaveCard"); }
@@ -293,6 +294,7 @@ public sealed partial class MainWindow
         DrawWornPreviewPopup();
         DrawWeaponCrossJobPopup();
         DrawNotePopup();
+        DrawCustomTagPopup();
         DrawRenamePopup();
         DrawSaveOutfitPopup();
         DrawSaveCardPopup();
@@ -335,67 +337,81 @@ public sealed partial class MainWindow
     private void DrawAppearancePopup()
     {
         PushWardrobePopupStyle(18f, 16f);
-        if (ImGui.BeginPopup("外观##WardrobeAppearance", WardrobePopupFlags))
+        try
         {
-            ImGui.TextColored(UiTheme.Primary, "✦ 外观");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 磨砂丝绒 / 三套主题");
-            ImGui.Dummy(new Vector2(1f, 2f));
-
-            ImGui.TextDisabled("主题皮肤");
-            for (int i = 0; i < UiTheme.ThemeCount; i++)
+            if (ImGui.BeginPopup("外观##WardrobeAppearance", WardrobePopupFlags))
             {
-                if (i > 0) ImGui.SameLine();
-                bool active = _config.ThemePreset == i;
-                using (UiTheme.PushPillButton(active ? ButtonKind.Primary : ButtonKind.Secondary))
+                try
                 {
-                    if (ImGui.Button(UiTheme.ThemeNames[i] + "##LookTheme" + i, new Vector2(0f, 26f)))
+                    ImGui.TextColored(UiTheme.Primary, "✦ 外观");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 磨砂丝绒 / 三套主题");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+
+                    ImGui.TextDisabled("主题皮肤");
+                    for (int i = 0; i < UiTheme.ThemeCount; i++)
                     {
-                        if (_config.ThemePreset != i)
+                        if (i > 0) ImGui.SameLine();
+                        bool active = _config.ThemePreset == i;
+                        using (UiTheme.PushPillButton(active ? ButtonKind.Primary : ButtonKind.Secondary))
                         {
-                            _config.ThemePreset = i;
-                            _saveConfig();
+                            if (ImGui.Button(UiTheme.ThemeNames[i] + "##LookTheme" + i, new Vector2(0f, 26f)))
+                            {
+                                if (_config.ThemePreset != i)
+                                {
+                                    _config.ThemePreset = i;
+                                    _saveConfig();
+                                }
+                            }
                         }
                     }
+                    ImGui.Dummy(new Vector2(1f, 4f));
+
+                    ImGui.TextDisabled("窗口透明度（45% ~ 100%）");
+                    float pct = Math.Clamp(_config.WindowBgAlpha, 0.45f, 1f) * 100f;
+                    ImGui.SetNextItemWidth(256f);
+                    if (ImGui.SliderFloat("##LookAlpha", ref pct, 45f, 100f, "%.0f%%"))
+                    {
+                        _config.WindowBgAlpha = Math.Clamp(pct / 100f, 0.45f, 1f);
+                        _scheduleSaveConfig();
+                    }
+                    if (ImGui.IsItemDeactivatedAfterEdit()) _saveConfig();
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("重置##LookAlphaReset"))
+                    {
+                        _config.WindowBgAlpha = 0.86f;
+                        _saveConfig();
+                    }
+
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.TextDisabled("卡片大小");
+                    float cw = Math.Clamp(_config.WardrobeCardWidth, 120f, 360f);
+                    ImGui.SetNextItemWidth(256f);
+                    if (ImGui.SliderFloat("##LookCardW", ref cw, 120f, 360f, "%.0f px"))
+                    {
+                        _config.WardrobeCardWidth = Math.Clamp(cw, 120f, 360f);
+                        _scheduleSaveConfig();
+                    }
+                    if (ImGui.IsItemDeactivatedAfterEdit()) _saveConfig();
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("重置##LookCardReset"))
+                    {
+                        _config.WardrobeCardWidth = 224f;
+                        _saveConfig();
+                    }
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.TextDisabled("竖版窗口下卡片固定 2 列 3:4；宽屏下按卡片宽度自动多列排布。");
+                }
+                finally
+                {
+                    ImGui.EndPopup();
                 }
             }
-            ImGui.Dummy(new Vector2(1f, 4f));
-
-            ImGui.TextDisabled("窗口透明度（45% ~ 100%）");
-            float pct = Math.Clamp(_config.WindowBgAlpha, 0.45f, 1f) * 100f;
-            ImGui.SetNextItemWidth(256f);
-            if (ImGui.SliderFloat("##LookAlpha", ref pct, 45f, 100f, "%.0f%%"))
-            {
-                _config.WindowBgAlpha = Math.Clamp(pct / 100f, 0.45f, 1f);
-            }
-            if (ImGui.IsItemDeactivatedAfterEdit()) _saveConfig();
-            ImGui.SameLine();
-            if (ImGui.SmallButton("重置##LookAlphaReset"))
-            {
-                _config.WindowBgAlpha = 0.86f;
-                _saveConfig();
-            }
-
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.TextDisabled("卡片大小");
-            float cw = Math.Clamp(_config.WardrobeCardWidth, 120f, 360f);
-            ImGui.SetNextItemWidth(256f);
-            if (ImGui.SliderFloat("##LookCardW", ref cw, 120f, 360f, "%.0f px"))
-            {
-                _config.WardrobeCardWidth = Math.Clamp(cw, 120f, 360f);
-            }
-            if (ImGui.IsItemDeactivatedAfterEdit()) _saveConfig();
-            ImGui.SameLine();
-            if (ImGui.SmallButton("重置##LookCardReset"))
-            {
-                _config.WardrobeCardWidth = 224f;
-                _saveConfig();
-            }
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.TextDisabled("竖版窗口下卡片固定 2 列 3:4；宽屏下按卡片宽度自动多列排布。");
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     // ===================== 子选项抽屉（侧滑小面板） =====================
@@ -566,69 +582,100 @@ public sealed partial class MainWindow
     {
         ImGui.SetNextWindowSizeConstraints(new Vector2(420f, 0f), new Vector2(560f, 560f));
         PushWardrobePopupStyle(16f, 14f);
-        if (ImGui.BeginPopup("身上生效##WardrobeWornPopup", WardrobePopupFlags))
+        try
         {
-            ImGui.TextColored(UiTheme.Primary, "身上生效");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 临时试穿部件 + Penumbra 当前启用的外观 Mod");
-            ImGui.Dummy(new Vector2(1f, 2f));
-
-            ImGui.TextColored(UiTheme.TextMuted, "临时试穿（本衣橱会话，保留穿搭后生效）");
-            var tempMods = _wardrobe.ActiveTemporaryMods;
-            var snap = _indexService.GetSnapshot();
-            if (tempMods.Count == 0) ImGui.TextDisabled("  暂无临时试穿的散件");
-            int rowIdx = 0;
-            foreach (var kv in tempMods)
+            if (ImGui.BeginPopup("身上生效##WardrobeWornPopup", WardrobePopupFlags))
             {
-                rowIdx++;
-                var m = snap.FirstOrDefault(x => string.Equals(x.DirectoryName, kv.Value, StringComparison.OrdinalIgnoreCase));
-                string nm = m?.DisplayName ?? kv.Value;
-                ImGui.PushID("wornTemp" + rowIdx);
-                ImGui.TextColored(UiTheme.Amber, "[" + WardrobeSlotService.GetScopeDisplayName(kv.Key) + "]");
-                ImGui.SameLine();
-                ImGui.TextUnformatted(TruncateToWidth(nm, 168f));
-                ImGui.SameLine();
-                if (ImGui.SmallButton("子选项")) { _subOptionModDir = kv.Value; _subOptionOpen = true; ImGui.CloseCurrentPopup(); }
-                ImGui.SameLine();
-                if (ImGui.SmallButton("定位")) { bool ok = _modSource.TryOpenModInPenumbra(kv.Value); if (!ok) SetToast("未能在 Penumbra 中定位该 Mod", true); }
-                ImGui.SameLine();
-                if (ImGui.SmallButton("备注")) { OpenNotePopup(NoteTargetKind.Mod, kv.Value, nm); ImGui.CloseCurrentPopup(); }
-                ImGui.PopID();
-            }
-
-            ImGui.Separator();
-            ImGui.TextColored(UiTheme.TextMuted, "Penumbra 当前已启用（外观类）");
-            if (ImGui.BeginChild("##WardrobeWornList", new Vector2(496f, 308f), false, ImGuiWindowFlags.NoSavedSettings))
-            {
-                int idx = 0, shown = 0;
-                foreach (var m in snap)
+                try
                 {
-                    if (!m.IsEnabled || !IsWearableForWornList(m)) continue;
-                    idx++;
-                    if (shown < 60)
+                    ImGui.TextColored(UiTheme.Primary, "身上生效");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 临时试穿部件 + Penumbra 当前启用的外观 Mod");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+
+                    ImGui.TextColored(UiTheme.TextMuted, "临时试穿（本衣橱会话，保留穿搭后生效）");
+                    var tempMods = _wardrobe.ActiveTemporaryMods;
+                    var snap = _indexService.GetSnapshot();
+                    if (tempMods.Count == 0) ImGui.TextDisabled("  暂无临时试穿的散件");
+                    int rowIdx = 0;
+                    foreach (var kv in tempMods)
                     {
-                        shown++;
-                        string nm = TruncateToWidth(m.DisplayName, 190f);
-                        ImGui.PushID("wornMod" + idx);
-                        ImGui.Bullet();
-                        ImGui.SameLine();
-                        ImGui.TextUnformatted(nm);
-                        if (ImGui.IsItemHovered()) ImGui.SetTooltip(m.DisplayName + "\n" + m.DirectoryName);
-                        ImGui.SameLine();
-                        if (ImGui.SmallButton("调子选项")) { _subOptionModDir = m.DirectoryName; _subOptionOpen = true; ImGui.CloseCurrentPopup(); }
-                        ImGui.SameLine();
-                        if (ImGui.SmallButton("定位")) { bool ok = _modSource.TryOpenModInPenumbra(m.DirectoryName); if (!ok) SetToast("未能在 Penumbra 中定位该 Mod", true); }
-                        ImGui.SameLine();
-                        if (ImGui.SmallButton("改备注")) { OpenNotePopup(NoteTargetKind.Mod, m.DirectoryName, m.DisplayName); ImGui.CloseCurrentPopup(); }
-                        ImGui.PopID();
+                        rowIdx++;
+                        var m = snap.FirstOrDefault(x => string.Equals(x.DirectoryName, kv.Value, StringComparison.OrdinalIgnoreCase));
+                        string nm = m?.DisplayName ?? kv.Value;
+                        ImGui.PushID("wornTemp" + rowIdx);
+                        try
+                        {
+                            ImGui.TextColored(UiTheme.Amber, "[" + WardrobeSlotService.GetScopeDisplayName(kv.Key) + "]");
+                            ImGui.SameLine();
+                            ImGui.TextUnformatted(TruncateToWidth(nm, 168f));
+                            ImGui.SameLine();
+                            if (ImGui.SmallButton("子选项")) { _subOptionModDir = kv.Value; _subOptionOpen = true; ImGui.CloseCurrentPopup(); }
+                            ImGui.SameLine();
+                            if (ImGui.SmallButton("定位")) { bool ok = _modSource.TryOpenModInPenumbra(kv.Value); if (!ok) SetToast("未能在 Penumbra 中定位该 Mod", true); }
+                            ImGui.SameLine();
+                            if (ImGui.SmallButton("备注")) { OpenNotePopup(NoteTargetKind.Mod, kv.Value, nm); ImGui.CloseCurrentPopup(); }
+                        }
+                        finally
+                        {
+                            ImGui.PopID();
+                        }
+                    }
+
+                    ImGui.Separator();
+                    ImGui.TextColored(UiTheme.TextMuted, "Penumbra 当前已启用（外观类）");
+                    bool listOpen = ImGui.BeginChild("##WardrobeWornList", new Vector2(496f, 308f), false, ImGuiWindowFlags.NoSavedSettings);
+                    try
+                    {
+                        if (listOpen)
+                        {
+                            int idx = 0, shown = 0;
+                            foreach (var m in snap)
+                            {
+                                if (!m.IsEnabled || !IsWearableForWornList(m)) continue;
+                                idx++;
+                                if (shown < 60)
+                                {
+                                    shown++;
+                                    string nm = TruncateToWidth(m.DisplayName, 190f);
+                                    ImGui.PushID("wornMod" + idx);
+                                    try
+                                    {
+                                        ImGui.Bullet();
+                                        ImGui.SameLine();
+                                        ImGui.TextUnformatted(nm);
+                                        if (ImGui.IsItemHovered()) ImGui.SetTooltip(m.DisplayName + "\n" + m.DirectoryName);
+                                        ImGui.SameLine();
+                                        if (ImGui.SmallButton("调子选项")) { _subOptionModDir = m.DirectoryName; _subOptionOpen = true; ImGui.CloseCurrentPopup(); }
+                                        ImGui.SameLine();
+                                        if (ImGui.SmallButton("定位")) { bool ok = _modSource.TryOpenModInPenumbra(m.DirectoryName); if (!ok) SetToast("未能在 Penumbra 中定位该 Mod", true); }
+                                        ImGui.SameLine();
+                                        if (ImGui.SmallButton("改备注")) { OpenNotePopup(NoteTargetKind.Mod, m.DirectoryName, m.DisplayName); ImGui.CloseCurrentPopup(); }
+                                    }
+                                    finally
+                                    {
+                                        ImGui.PopID();
+                                    }
+                                }
+                            }
+                            if (idx == 0) ImGui.TextDisabled("当前没有启用中的外观 Mod。");
+                        }
+                    }
+                    finally
+                    {
+                        ImGui.EndChild();
                     }
                 }
-                if (idx == 0) ImGui.TextDisabled("当前没有启用中的外观 Mod。");
+                finally
+                {
+                    ImGui.EndPopup();
+                }
             }
-            ImGui.EndChild();
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     // ===================== 备注编辑弹窗 =====================
@@ -657,33 +704,162 @@ public sealed partial class MainWindow
     private void OpenPresetNotePopup(ModPreset p) { if (p != null) OpenNotePopup(NoteTargetKind.Preset, p.Id, p.Name); }
     private void OpenCardNotePopup(CharacterCard c) { if (c != null) OpenNotePopup(NoteTargetKind.Card, c.Id, c.Name); }
 
+    // ===================== 自定义标签管理弹窗 =====================
+    private bool _openCustomTagPopup;
+    private bool _customTagFocusPending;
+    private string _customTagModDir = string.Empty;
+    private string _customTagModLabel = string.Empty;
+    private string _customTagNewInput = string.Empty;
+
+    private void OpenCustomTagModal(ModEntry mod)
+    {
+        if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) return;
+        _customTagModDir = mod.DirectoryName;
+        _customTagModLabel = mod.DisplayName ?? mod.DirectoryName;
+        _customTagNewInput = string.Empty;
+        _openCustomTagPopup = true;
+    }
+
+    private void DrawCustomTagPopup()
+    {
+        PushWardrobePopupStyle(18f, 16f);
+        try
+        {
+            bool open = true;
+            if (ImGui.BeginPopupModal("自定义标签##WardrobeCustomTagPopup", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
+            {
+                try
+                {
+                    var mod = _indexService.FindByDir(_customTagModDir)
+                        ?? _indexService.GetAllEntriesSnapshot().FirstOrDefault(m => string.Equals(m.DirectoryName, _customTagModDir, StringComparison.OrdinalIgnoreCase));
+                    if (mod == null)
+                    {
+                        ImGui.TextColored(UiTheme.Coral, "未找到目标 Mod。");
+                        if (ImGui.Button("关闭##CustomTagGone", new Vector2(90f, 28f))) ImGui.CloseCurrentPopup();
+                        return;
+                    }
+
+                    ImGui.TextColored(UiTheme.Primary, "🏷 自定义标签");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· " + TruncateToWidth(_customTagModLabel, 220f));
+                    ImGui.Dummy(new Vector2(1f, 4f));
+
+                    ImGui.SetNextItemWidth(260f);
+                    if (_customTagFocusPending) { ImGui.SetKeyboardFocusHere(); _customTagFocusPending = false; }
+                    bool enter = ImGui.InputTextWithHint("##WardrobeNewTagInput", "输入新标签（如：JK / 礼服 / 摄影常用）", ref _customTagNewInput, 32, ImGuiInputTextFlags.EnterReturnsTrue);
+                    ImGui.SameLine(0f, 6f);
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if ((ImGui.Button("添加##WardrobeAddTagBtn", new Vector2(72f, 0f)) || enter) && !string.IsNullOrWhiteSpace(_customTagNewInput))
+                        {
+                            string clean = _customTagNewInput.Trim().TrimStart('#').Trim();
+                            if (clean.Length > 0)
+                            {
+                                var existing = GetCustomTags(mod.DirectoryName).Any(t => string.Equals(t, clean, StringComparison.OrdinalIgnoreCase));
+                                if (!existing)
+                                    ToggleModCustomTag(mod, clean);
+                                _customTagNewInput = string.Empty;
+                            }
+                        }
+                    }
+
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    var curTags = GetCustomTags(mod.DirectoryName).Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+                    if (curTags.Count == 0)
+                    {
+                        ImGui.TextDisabled("当前 Mod 还没有自定义标签。添加后会自动出现在衣橱分类栏末尾（# 标签名）。");
+                    }
+                    else
+                    {
+                        ImGui.TextDisabled("已绑定标签（点击移除）：");
+                        for (int i = 0; i < curTags.Count; i++)
+                        {
+                            if (i > 0 && (i % 3) != 0) ImGui.SameLine(0f, 6f);
+                            string t = curTags[i];
+                            using (UiTheme.PushPillButton(ButtonKind.ChipActive))
+                            {
+                                if (ImGui.Button($"# {t} ×##WTagRem_{i}", new Vector2(0f, 24f)))
+                                    ToggleModCustomTag(mod, t);
+                            }
+                        }
+                    }
+
+                    var allTags = GetCachedCustomTags();
+                    var suggestions = allTags.Where(x => !curTags.Any(ct => string.Equals(ct, x.Tag, StringComparison.OrdinalIgnoreCase))).Take(12).ToList();
+                    if (suggestions.Count > 0)
+                    {
+                        ImGui.Dummy(new Vector2(1f, 4f));
+                        ImGui.TextDisabled("快速勾选已有标签：");
+                        for (int i = 0; i < suggestions.Count; i++)
+                        {
+                            if (i > 0 && (i % 4) != 0) ImGui.SameLine(0f, 6f);
+                            string t = suggestions[i].Tag;
+                            using (UiTheme.PushPillButton(ButtonKind.Chip))
+                            {
+                                if (ImGui.Button($"+ {t}##WTagQuick_{i}", new Vector2(0f, 24f)))
+                                    ToggleModCustomTag(mod, t);
+                            }
+                        }
+                    }
+
+                    ImGui.Dummy(new Vector2(1f, 6f));
+                    using (UiTheme.PushButton(ButtonKind.Secondary))
+                    {
+                        if (ImGui.Button("完成##WardrobeCustomTagDone", new Vector2(96f, 28f))) ImGui.CloseCurrentPopup();
+                    }
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
+            }
+        }
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
+    }
+
+    // ===================== 编辑备注弹窗 =====================
     private void DrawNotePopup()
     {
         PushWardrobePopupStyle(18f, 16f);
-        bool open = true;
-        if (ImGui.BeginPopupModal("编辑备注##WardrobeNotePopup", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
+        try
         {
-            string kindLabel = _noteTargetKind switch { NoteTargetKind.Mod => "Mod 备注", NoteTargetKind.Preset => "套装备注", _ => "角色卡备注" };
-            ImGui.TextColored(UiTheme.Primary, "编辑" + kindLabel);
-            ImGui.SameLine();
-            ImGui.TextDisabled("· " + TruncateToWidth(_noteTargetLabel, 220f));
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.SetNextItemWidth(380f);
-            if (_noteFocusPending) { ImGui.SetKeyboardFocusHere(); _noteFocusPending = false; }
-            ImGui.InputTextWithHint("##WardrobeNoteInput",
-                _noteTargetKind == NoteTargetKind.Mod ? "例如：丝绒款 / 染色后更好看 / 绝枪用" : "写一句备注，搜索框和卡片都能搜到它…",
-                ref _noteText, 160);
-            ImGui.TextDisabled("备注会显示在卡片底部，并参与搜索与随机池筛选。");
-            ImGui.Dummy(new Vector2(1f, 4f));
-            using (UiTheme.PushButton(ButtonKind.Primary))
+            bool open = true;
+            if (ImGui.BeginPopupModal("编辑备注##WardrobeNotePopup", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
             {
-                if (ImGui.Button("保存备注##WardrobeNoteSave", new Vector2(120f, 30f))) { SaveNote(); ImGui.CloseCurrentPopup(); }
+                try
+                {
+                    string kindLabel = _noteTargetKind switch { NoteTargetKind.Mod => "Mod 备注", NoteTargetKind.Preset => "套装备注", _ => "角色卡备注" };
+                    ImGui.TextColored(UiTheme.Primary, "编辑" + kindLabel);
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· " + TruncateToWidth(_noteTargetLabel, 220f));
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.SetNextItemWidth(380f);
+                    if (_noteFocusPending) { ImGui.SetKeyboardFocusHere(); _noteFocusPending = false; }
+                    ImGui.InputTextWithHint("##WardrobeNoteInput",
+                        _noteTargetKind == NoteTargetKind.Mod ? "例如：丝绒款 / 染色后更好看 / 绝枪用" : "写一句备注，搜索框和卡片都能搜到它…",
+                        ref _noteText, 160);
+                    ImGui.TextDisabled("备注会显示在卡片底部，并参与搜索与随机池筛选。");
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if (ImGui.Button("保存备注##WardrobeNoteSave", new Vector2(120f, 30f))) { SaveNote(); ImGui.CloseCurrentPopup(); }
+                    }
+                    ImGui.SameLine();
+                    if (ImGui.Button("取消##WardrobeNoteCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
             }
-            ImGui.SameLine();
-            if (ImGui.Button("取消##WardrobeNoteCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     private void SaveNote()
@@ -736,33 +912,43 @@ public sealed partial class MainWindow
     private void DrawRenamePopup()
     {
         PushWardrobePopupStyle(18f, 16f);
-        bool open = true;
-        if (ImGui.BeginPopupModal("重命名套装##WardrobeRename", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
+        try
         {
-            var p = _config.Presets?.FirstOrDefault(x => x != null && string.Equals(x.Id, _renamePresetId, StringComparison.OrdinalIgnoreCase));
-            if (p == null)
+            bool open = true;
+            if (ImGui.BeginPopupModal("重命名套装##WardrobeRename", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
             {
-                ImGui.CloseCurrentPopup();
-                ImGui.EndPopup();
-                PopWardrobePopupStyle();
-                return;
+                try
+                {
+                    var p = _config.Presets?.FirstOrDefault(x => x != null && string.Equals(x.Id, _renamePresetId, StringComparison.OrdinalIgnoreCase));
+                    if (p == null)
+                    {
+                        ImGui.CloseCurrentPopup();
+                        return;
+                    }
+                    ImGui.TextColored(UiTheme.Primary, "重命名这套搭配");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.SetNextItemWidth(320f);
+                    if (_renameFocus) { ImGui.SetKeyboardFocusHere(); _renameFocus = false; }
+                    bool enter = ImGui.InputTextWithHint("##WardrobeRenameInput", "新的套装名称（最多 40 字）", ref _renamePresetName, 48, ImGuiInputTextFlags.EnterReturnsTrue);
+                    if (_renameError.Length > 0) ImGui.TextColored(UiTheme.Coral, _renameError);
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if (ImGui.Button("确认重命名##WardrobeRenameOk", new Vector2(130f, 30f)) || enter) TryApplyRename(p);
+                    }
+                    ImGui.SameLine();
+                    if (ImGui.Button("取消##WardrobeRenameCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
             }
-            ImGui.TextColored(UiTheme.Primary, "重命名这套搭配");
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.SetNextItemWidth(320f);
-            if (_renameFocus) { ImGui.SetKeyboardFocusHere(); _renameFocus = false; }
-            bool enter = ImGui.InputTextWithHint("##WardrobeRenameInput", "新的套装名称（最多 40 字）", ref _renamePresetName, 48, ImGuiInputTextFlags.EnterReturnsTrue);
-            if (_renameError.Length > 0) ImGui.TextColored(UiTheme.Coral, _renameError);
-            ImGui.Dummy(new Vector2(1f, 4f));
-            using (UiTheme.PushButton(ButtonKind.Primary))
-            {
-                if (ImGui.Button("确认重命名##WardrobeRenameOk", new Vector2(130f, 30f)) || enter) TryApplyRename(p);
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("取消##WardrobeRenameCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     // ===================== 保存当前穿搭（增强）弹窗 =====================
@@ -803,45 +989,60 @@ public sealed partial class MainWindow
     private void DrawSaveOutfitPopup()
     {
         PushWardrobePopupStyle(18f, 16f);
-        bool open = true;
-        if (ImGui.BeginPopupModal("保存当前穿搭##WardrobeSaveOutfit", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
+        try
         {
-            ImGui.TextColored(UiTheme.Primary, "保存当前穿搭");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 记录当前全身外观与已启用的外观 Mod");
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.TextDisabled("名称");
-            ImGui.SetNextItemWidth(400f);
-            if (_saveOutfitFocus) { ImGui.SetKeyboardFocusHere(); _saveOutfitFocus = false; }
-            ImGui.InputTextWithHint("##SaveOutfitName", "例如：绝枪·黑金丝绒礼服（最多 40 字）", ref _saveOutfitName, 48);
-            ImGui.TextDisabled("备注");
-            ImGui.SetNextItemWidth(400f);
-            ImGui.InputTextWithHint("##SaveOutfitNote", "可选：场合 / 染色 / 搭配思路，会显示在卡片底部", ref _saveOutfitNote, 160);
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.Checkbox("同时保存武器##SaveOutfitIncludeWeapon", ref _saveOutfitIncludeWeapon);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("会把当前启用的武器 Mod 一并记入这套搭配；默认不勾，便于武器按职业单独绑定。");
-            bool canBind = _wardrobeCurrentJobId != 0;
-            if (!canBind) ImGui.BeginDisabled();
-            ImGui.Checkbox("顺手绑定当前职业" + (canBind ? "：" + _wardrobeCurrentJobName : "（未识别到当前职业）") + "##SaveOutfitBindJob", ref _saveOutfitBindJob);
-            if (!canBind) ImGui.EndDisabled();
-            if (_saveOutfitError.Length > 0)
+            bool open = true;
+            if (ImGui.BeginPopupModal("保存当前穿搭##WardrobeSaveOutfit", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
             {
-                ImGui.Dummy(new Vector2(1f, 2f));
-                ImGui.PushTextWrapPos(400f);
-                ImGui.TextColored(UiTheme.Coral, _saveOutfitError);
-                ImGui.PopTextWrapPos();
+                try
+                {
+                    ImGui.TextColored(UiTheme.Primary, "保存当前穿搭");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 记录当前全身外观与已启用的外观 Mod");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.TextDisabled("名称");
+                    ImGui.SetNextItemWidth(400f);
+                    if (_saveOutfitFocus) { ImGui.SetKeyboardFocusHere(); _saveOutfitFocus = false; }
+                    ImGui.InputTextWithHint("##SaveOutfitName", "例如：绝枪·黑金丝绒礼服（最多 40 字）", ref _saveOutfitName, 48);
+                    ImGui.TextDisabled("备注");
+                    ImGui.SetNextItemWidth(400f);
+                    ImGui.InputTextWithHint("##SaveOutfitNote", "可选：场合 / 染色 / 搭配思路，会显示在卡片底部", ref _saveOutfitNote, 160);
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.Checkbox("同时保存武器##SaveOutfitIncludeWeapon", ref _saveOutfitIncludeWeapon);
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("会把当前启用的武器 Mod 一并记入这套搭配；默认不勾，便于武器按职业单独绑定。");
+                    bool canBind = _wardrobeCurrentJobId != 0;
+                    ImGui.BeginDisabled(!canBind);
+                    try
+                    {
+                        ImGui.Checkbox("顺手绑定当前职业" + (canBind ? "：" + _wardrobeCurrentJobName : "（未识别到当前职业）") + "##SaveOutfitBindJob", ref _saveOutfitBindJob);
+                    }
+                    finally { ImGui.EndDisabled(); }
+                    if (_saveOutfitError.Length > 0)
+                    {
+                        ImGui.Dummy(new Vector2(1f, 2f));
+                        ImGui.PushTextWrapPos(400f);
+                        ImGui.TextColored(UiTheme.Coral, _saveOutfitError);
+                        ImGui.PopTextWrapPos();
+                    }
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if (ImGui.Button("保存穿搭##SaveOutfitOk", new Vector2(130f, 30f))) TrySaveOutfit();
+                    }
+                    ImGui.SameLine();
+                    if (ImGui.Button("取消##SaveOutfitCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
+                    ImGui.TextDisabled("保存后会自动隐藏界面并抓拍一张全身封面；也可以稍后右键手动重拍 / 贴图。");
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
             }
-            ImGui.Dummy(new Vector2(1f, 4f));
-            using (UiTheme.PushButton(ButtonKind.Primary))
-            {
-                if (ImGui.Button("保存穿搭##SaveOutfitOk", new Vector2(130f, 30f))) TrySaveOutfit();
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("取消##SaveOutfitCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
-            ImGui.TextDisabled("保存后会自动隐藏界面并抓拍一张全身封面；也可以稍后右键手动重拍 / 贴图。");
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     // ===================== 保存 OC 角色卡弹窗 =====================
@@ -849,71 +1050,86 @@ public sealed partial class MainWindow
     private void DrawHeelPopup()
     {
         PushWardrobePopupStyle(18f, 16f);
-        if (ImGui.BeginPopup("👠 高跟##WardrobeHeelPopup", WardrobePopupFlags))
+        try
         {
-            ImGui.TextColored(UiTheme.Primary, "👠 高跟");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 实时作用于本地玩家（米）");
-            ImGui.Dummy(new Vector2(1f, 2f));
-
-            bool available = _simpleHeels?.IsAvailable == true;
-            if (!available) ImGui.TextDisabled("SimpleHeels 未启用");
-            else ImGui.TextDisabled(_simpleHeels!.StatusText);
-
-            bool auto = _config.AutoApplyHeelHeight;
-            if (ImGui.Checkbox("自动调高跟##HeelAutoApply", ref auto))
+            if (ImGui.BeginPopup("👠 高跟##WardrobeHeelPopup", WardrobePopupFlags))
             {
-                _config.AutoApplyHeelHeight = auto;
-                _saveConfig();
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("试穿脚部或套装时：优先用你手动记住的高度，其次解析 Mod 名称/描述/已选子选项，\n都没有命中则恢复 SimpleHeels 自己的规则。");
-
-            if (!available) ImGui.BeginDisabled();
-            ImGui.SetNextItemWidth(320f);
-            bool changed = ImGui.SliderFloat("##HeelHeightSlider", ref _heelSliderOffset, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight, "%.3f m");
-            if (changed && _simpleHeels != null)
-            {
-                if (!_simpleHeels.TrySetLocalHeelOffset(_heelSliderOffset))
-                    SetToast("SimpleHeels 当前不可用，高跟未应用", true);
-            }
-            if (ImGui.IsItemDeactivatedAfterEdit()) PersistCurrentHeelToShoe();
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("拖动实时调整；松开时若正在试穿脚部/整套 Mod，会记住这只鞋的高度。");
-
-            ImGui.Dummy(new Vector2(1f, 2f));
-            using (UiTheme.PushButton(ButtonKind.Secondary))
-            {
-                if (ImGui.Button("归零 (0.00)##HeelZero", new Vector2(124f, 28f)))
+                try
                 {
-                    _heelSliderOffset = 0f;
-                    if (_simpleHeels?.TrySetLocalHeelOffset(0f) == true)
+                    ImGui.TextColored(UiTheme.Primary, "👠 高跟");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 实时作用于本地玩家（米）");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+
+                    bool available = _simpleHeels?.IsAvailable == true;
+                    if (!available) ImGui.TextDisabled("SimpleHeels 未启用");
+                    else ImGui.TextDisabled(_simpleHeels!.StatusText);
+
+                    bool auto = _config.AutoApplyHeelHeight;
+                    if (ImGui.Checkbox("自动调高跟##HeelAutoApply", ref auto))
                     {
-                        PersistCurrentHeelToShoe();
-                        SetToast("高跟已归零 (0.000 m)");
+                        _config.AutoApplyHeelHeight = auto;
+                        _saveConfig();
                     }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("试穿脚部或套装时：优先用你手动记住的高度，其次解析 Mod 名称/描述/已选子选项，\n都没有命中则恢复 SimpleHeels 自己的规则。");
+
+                    ImGui.BeginDisabled(!available);
+                    try
+                    {
+                        ImGui.SetNextItemWidth(320f);
+                        bool changed = ImGui.SliderFloat("##HeelHeightSlider", ref _heelSliderOffset, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight, "%.3f m");
+                        if (changed && _simpleHeels != null)
+                        {
+                            if (!_simpleHeels.TrySetLocalHeelOffset(_heelSliderOffset))
+                                SetToast("SimpleHeels 当前不可用，高跟未应用", true);
+                        }
+                        if (ImGui.IsItemDeactivatedAfterEdit()) PersistCurrentHeelToShoe();
+                        if (ImGui.IsItemHovered()) ImGui.SetTooltip("拖动实时调整；松开时若正在试穿脚部/整套 Mod，会记住这只鞋的高度。");
+
+                        ImGui.Dummy(new Vector2(1f, 2f));
+                        using (UiTheme.PushButton(ButtonKind.Secondary))
+                        {
+                            if (ImGui.Button("归零 (0.00)##HeelZero", new Vector2(124f, 28f)))
+                            {
+                                _heelSliderOffset = 0f;
+                                if (_simpleHeels?.TrySetLocalHeelOffset(0f) == true)
+                                {
+                                    PersistCurrentHeelToShoe();
+                                    SetToast("高跟已归零 (0.000 m)");
+                                }
+                            }
+                        }
+                        ImGui.SameLine(0f, 6f);
+                        using (UiTheme.PushButton(ButtonKind.Secondary))
+                        {
+                            if (ImGui.Button("恢复 SimpleHeels 规则##HeelNative", new Vector2(0f, 28f)))
+                            {
+                                if (_simpleHeels?.TryClearLocalHeelOverride() == true)
+                                {
+                                    if (_simpleHeels.TryGetCurrentHeelOffset(out var nativeOffset))
+                                        _heelSliderOffset = Math.Clamp(nativeOffset, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight);
+                                    SetToast("已清除 Mixwell 临时高跟，恢复 SimpleHeels 自身规则");
+                                }
+                                else SetToast("SimpleHeels 当前不可用，未改动规则", true);
+                            }
+                        }
+                    }
+                    finally { ImGui.EndDisabled(); }
+
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.TextDisabled("拖到 -0.15 ~ +0.30 m；自动解析仅在 -0.10 ~ +0.35 m 内识别，避免误判版本号。");
+                }
+                finally
+                {
+                    ImGui.EndPopup();
                 }
             }
-            ImGui.SameLine(0f, 6f);
-            using (UiTheme.PushButton(ButtonKind.Secondary))
-            {
-                if (ImGui.Button("恢复 SimpleHeels 规则##HeelNative", new Vector2(0f, 28f)))
-                {
-                    if (_simpleHeels?.TryClearLocalHeelOverride() == true)
-                    {
-                        if (_simpleHeels.TryGetCurrentHeelOffset(out var nativeOffset))
-                            _heelSliderOffset = Math.Clamp(nativeOffset, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight);
-                        SetToast("已清除 Mixwell 临时高跟，恢复 SimpleHeels 自身规则");
-                    }
-                    else SetToast("SimpleHeels 当前不可用，未改动规则", true);
-                }
-            }
-            if (!available) ImGui.EndDisabled();
-
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.TextDisabled("拖到 -0.15 ~ +0.30 m；自动解析仅在 -0.10 ~ +0.35 m 内识别，避免误判版本号。");
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     private void PersistCurrentHeelToShoe()
@@ -1016,45 +1232,57 @@ public sealed partial class MainWindow
     private void DrawSaveCardPopup()
     {
         PushWardrobePopupStyle(18f, 16f);
-        bool open = true;
-        if (ImGui.BeginPopupModal("保存当前角色卡##WardrobeSaveCard", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
+        try
         {
-            ImGui.TextColored(UiTheme.Primary, "保存当前角色卡");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 只记录种族 / 捏脸 / 全部颜色，不动衣服与武器");
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.TextDisabled("OC 名称");
-            ImGui.SetNextItemWidth(400f);
-            if (_saveCardFocus) { ImGui.SetKeyboardFocusHere(); _saveCardFocus = false; }
-            ImGui.InputTextWithHint("##SaveCardName", "例如：夜莺 / 兔娘·凛（最多 40 字）", ref _saveCardName, 48);
-            ImGui.TextDisabled("备注");
-            ImGui.SetNextItemWidth(400f);
-            ImGui.InputTextWithHint("##SaveCardNote", "可选：发色 / 瞳色 / 性格设定，会显示在卡片底部", ref _saveCardNote, 160);
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.Checkbox("同时保存当前发型##SaveCardIncludeHair", ref _saveCardIncludeHair);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("勾选后变身时会连同发型一起切换；不勾则只换种族、捏脸和颜色，保留当前发型。");
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.TextDisabled("Customize+ 身材联动（可选）");
-            DrawCustomizePlusProfileSelector(ref _saveCardCPlusProfileId, ref _saveCardCPlusProfileName);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("单击角色卡变身到自身时，自动启用这里绑定的身材预设；选“不绑定”则不改身材。");
-            if (_saveCardError.Length > 0)
+            bool open = true;
+            if (ImGui.BeginPopupModal("保存当前角色卡##WardrobeSaveCard", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
             {
-                ImGui.Dummy(new Vector2(1f, 2f));
-                ImGui.PushTextWrapPos(400f);
-                ImGui.TextColored(UiTheme.Coral, _saveCardError);
-                ImGui.PopTextWrapPos();
+                try
+                {
+                    ImGui.TextColored(UiTheme.Primary, "保存当前角色卡");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 只记录种族 / 捏脸 / 全部颜色，不动衣服与武器");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.TextDisabled("OC 名称");
+                    ImGui.SetNextItemWidth(400f);
+                    if (_saveCardFocus) { ImGui.SetKeyboardFocusHere(); _saveCardFocus = false; }
+                    ImGui.InputTextWithHint("##SaveCardName", "例如：夜莺 / 兔娘·凛（最多 40 字）", ref _saveCardName, 48);
+                    ImGui.TextDisabled("备注");
+                    ImGui.SetNextItemWidth(400f);
+                    ImGui.InputTextWithHint("##SaveCardNote", "可选：发色 / 瞳色 / 性格设定，会显示在卡片底部", ref _saveCardNote, 160);
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.Checkbox("同时保存当前发型##SaveCardIncludeHair", ref _saveCardIncludeHair);
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("勾选后变身时会连同发型一起切换；不勾则只换种族、捏脸和颜色，保留当前发型。");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.TextDisabled("Customize+ 身材联动（可选）");
+                    DrawCustomizePlusProfileSelector(ref _saveCardCPlusProfileId, ref _saveCardCPlusProfileName);
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("单击角色卡变身到自身时，自动启用这里绑定的身材预设；选“不绑定”则不改身材。");
+                    if (_saveCardError.Length > 0)
+                    {
+                        ImGui.Dummy(new Vector2(1f, 2f));
+                        ImGui.PushTextWrapPos(400f);
+                        ImGui.TextColored(UiTheme.Coral, _saveCardError);
+                        ImGui.PopTextWrapPos();
+                    }
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if (ImGui.Button("保存角色卡##SaveCardOk", new Vector2(130f, 30f))) TrySaveCard();
+                    }
+                    ImGui.SameLine();
+                    if (ImGui.Button("取消##SaveCardCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
+                    ImGui.TextDisabled("保存后会立即抓拍当前画面作为封面；单击角色卡即可一秒变身（只换种族 / 捏脸 / 颜色）。");
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
             }
-            ImGui.Dummy(new Vector2(1f, 4f));
-            using (UiTheme.PushButton(ButtonKind.Primary))
-            {
-                if (ImGui.Button("保存角色卡##SaveCardOk", new Vector2(130f, 30f))) TrySaveCard();
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("取消##SaveCardCancel", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
-            ImGui.TextDisabled("保存后会立即抓拍当前画面作为封面；单击角色卡即可一秒变身（只换种族 / 捏脸 / 颜色）。");
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     // ===================== 顶部 Toast 过期清理 =====================
@@ -1114,1337 +1342,263 @@ public sealed partial class MainWindow
     private void DrawBindJobsPopup()
     {
         PushWardrobePopupStyle(20f, 16f);
-        bool open = true;
-        var popupFlags = WardrobePopupFlags | ImGuiWindowFlags.NoResize;
-        if (ImGui.BeginPopupModal("绑定职业##WardrobeBindJobs", ref open, popupFlags))
+        try
         {
-            var preset = _config.Presets?.FirstOrDefault(x => x != null && string.Equals(x.Id, _bindPresetId, StringComparison.OrdinalIgnoreCase));
-            if (preset == null)
+            bool open = true;
+            var popupFlags = WardrobePopupFlags | ImGuiWindowFlags.NoResize;
+            if (ImGui.BeginPopupModal("绑定职业##WardrobeBindJobs", ref open, popupFlags))
             {
-                ImGui.TextColored(UiTheme.Coral, "这套搭配已不在衣橱列表中。");
-                if (ImGui.Button("关闭##BindGone", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
-                ImGui.EndPopup();
-                PopWardrobePopupStyle();
-                return;
-            }
-            ImGui.TextColored(UiTheme.Primary, "绑定职业");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· " + TruncateToWidth(preset.Name ?? "未命名", 240f));
-            ImGui.TextDisabled("让这套搭配在切换到对应职业时自动生效；可同时绑定职能组与单独职业。");
-            ImGui.Dummy(new Vector2(1f, 4f));
-
-            // ---------- 上半区：职能组快捷勾选 ----------
-            ImGui.TextColored(UiTheme.Amber, "① 职能组快捷勾选");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 整组生效");
-            ImGui.Dummy(new Vector2(1f, 2f));
-            for (int i = 0; i < WardrobeRoleGroupTabs.Length; i++)
-            {
-                var (label, role) = WardrobeRoleGroupTabs[i];
-                bool on = _bindRoles.Contains(role);
-                if ((i % 4) != 0) ImGui.SameLine();
-                using (UiTheme.PushButton(on ? ButtonKind.Primary : ButtonKind.Secondary))
+                try
                 {
-                    if (ImGui.Button((on ? "✓ " : "○ ") + label + "##BindRole_" + role, new Vector2(136f, 28f)))
+                    var preset = _config.Presets?.FirstOrDefault(x => x != null && string.Equals(x.Id, _bindPresetId, StringComparison.OrdinalIgnoreCase));
+                    if (preset == null)
                     {
-                        if (on) _bindRoles.Remove(role); else _bindRoles.Add(role);
+                        ImGui.TextColored(UiTheme.Coral, "这套搭配已不在衣橱列表中。");
+                        if (ImGui.Button("关闭##BindGone", new Vector2(90f, 30f))) ImGui.CloseCurrentPopup();
+                        return;
                     }
-                }
-                if (ImGui.IsItemHovered())
-                {
-                    var ids = _indexService.Jobs?.GetJobsInRoleGroup(role);
-                    ImGui.SetTooltip(label + "：包含 " + (ids?.Count ?? 0) + " 个职业" + (role == "All" ? "（未单独绑定的职业走这套兜底）" : "（单独职业绑定优先于职能组）"));
-                }
-            }
-            ImGui.Dummy(new Vector2(1f, 3f));
-            bool hasJob = _wardrobeCurrentJobId != 0;
-            if (!hasJob) ImGui.BeginDisabled();
-            using (UiTheme.PushButton(ButtonKind.Primary))
-            {
-                if (ImGui.Button("勾选当前职业" + (hasJob ? "：" + _wardrobeCurrentJobName : "（未识别）") + "##BindPickCurrentJob", new Vector2(220f, 28f)))
-                {
-                    if (_wardrobeCurrentJobId != 0 && !_bindJobs.Add(_wardrobeCurrentJobId)) _bindJobs.Remove(_wardrobeCurrentJobId);
-                }
-            }
-            if (!hasJob) ImGui.EndDisabled();
-            ImGui.SameLine();
-            using (UiTheme.PushButton(ButtonKind.Secondary))
-            {
-                if (ImGui.Button("清空绑定##BindClearAll", new Vector2(110f, 28f))) { _bindJobs.Clear(); _bindRoles.Clear(); }
-            }
+                    ImGui.TextColored(UiTheme.Primary, "绑定职业");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· " + TruncateToWidth(preset.Name ?? "未命名", 240f));
+                    ImGui.TextDisabled("让这套搭配在切换到对应职业时自动生效；可同时绑定职能组与单独职业。");
+                    ImGui.Dummy(new Vector2(1f, 4f));
 
-            ImGui.Dummy(new Vector2(1f, 6f));
-            // ---------- 下半区：单独职业精确勾选 ----------
-            ImGui.TextColored(UiTheme.Amber, "② 单独职业精确勾选");
-            ImGui.SameLine();
-            ImGui.TextDisabled("· 单独绑定优先级高于职能组");
-            ImGui.Dummy(new Vector2(1f, 2f));
-
-            if (ImGui.BeginChild("##WardrobeBindJobGrid", new Vector2(724f, 264f), true))
-            {
-                const float colW = 140f;
-                for (int c = 0; c < WardrobeCombatRoleOrder.Length; c++)
-                {
-                    string role = WardrobeCombatRoleOrder[c];
-                    var ids = _indexService.Jobs?.GetJobsInRoleGroup(role);
-                    if (c > 0) ImGui.SameLine();
-                    ImGui.BeginGroup();
-                    ImGui.TextColored(UiTheme.Primary, RoleGroupCn(role));
-                    ImGui.Separator();
-                    if (ids == null || ids.Count == 0)
+                    // ---------- 上半区：职能组快捷勾选 ----------
+                    ImGui.TextColored(UiTheme.Amber, "① 职能组快捷勾选");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 整组生效");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    for (int i = 0; i < WardrobeRoleGroupTabs.Length; i++)
                     {
-                        ImGui.TextDisabled("（暂无数据）");
-                    }
-                    else
-                    {
-                        for (int j = 0; j < ids.Count; j++)
+                        var (label, role) = WardrobeRoleGroupTabs[i];
+                        bool on = _bindRoles.Contains(role);
+                        if ((i % 4) != 0) ImGui.SameLine();
+                        using (UiTheme.PushButton(on ? ButtonKind.Primary : ButtonKind.Secondary))
                         {
-                            uint jobId = ids[j];
-                            string abbr = WardrobeJobAbbrOf(jobId);
-                            string name = WardrobeJobNameOf(jobId);
-                            string occ = OccupiedSuffixForJob(preset, jobId);
-                            bool on = _bindJobs.Contains(jobId);
-                            if (ImGui.Checkbox(abbr + " " + name + (occ.Length > 0 ? " ⚠" : string.Empty) + "##BindJob_" + jobId, ref on))
+                            if (ImGui.Button((on ? "✓ " : "○ ") + label + "##BindRole_" + role, new Vector2(136f, 28f)))
                             {
-                                if (on) _bindJobs.Add(jobId); else _bindJobs.Remove(jobId);
+                                if (on) _bindRoles.Remove(role); else _bindRoles.Add(role);
                             }
-                            if (occ.Length > 0)
+                        }
+                        if (ImGui.IsItemHovered())
+                        {
+                            var ids = _indexService.Jobs?.GetJobsInRoleGroup(role);
+                            ImGui.SetTooltip(label + "：包含 " + (ids?.Count ?? 0) + " 个职业" + (role == "All" ? "（未单独绑定的职业走这套兜底）" : "（单独职业绑定优先于职能组）"));
+                        }
+                    }
+                    ImGui.Dummy(new Vector2(1f, 3f));
+                    bool hasJob = _wardrobeCurrentJobId != 0;
+                    ImGui.BeginDisabled(!hasJob);
+                    try
+                    {
+                        using (UiTheme.PushButton(ButtonKind.Primary))
+                        {
+                            if (ImGui.Button("勾选当前职业" + (hasJob ? "：" + _wardrobeCurrentJobName : "（未识别）") + "##BindPickCurrentJob", new Vector2(220f, 28f)))
                             {
-                                float wrapStart = ImGui.GetCursorPosX();
-                                ImGui.PushTextWrapPos(wrapStart + colW - 12f);
-                                ImGui.TextColored(UiTheme.Amber, occ.TrimStart());
-                                ImGui.PopTextWrapPos();
-                                if (ImGui.IsItemHovered()) ImGui.SetTooltip("已有其他套装占用此职业，保存后以新绑定为准" + occ);
+                                if (_wardrobeCurrentJobId != 0 && !_bindJobs.Add(_wardrobeCurrentJobId)) _bindJobs.Remove(_wardrobeCurrentJobId);
                             }
                         }
                     }
-                    ImGui.EndGroup();
-                    ImGui.Dummy(new Vector2(colW - ImGui.GetItemRectSize().X + 2f, 1f));
-                }
-                ImGui.Dummy(new Vector2(1f, 4f));
-                int dlgCount = 0;
-                try { dlgCount = (_indexService.Jobs?.GetJobsInRoleGroup("Crafter")?.Count ?? 0) + (_indexService.Jobs?.GetJobsInRoleGroup("Gatherer")?.Count ?? 0); } catch { dlgCount = 0; }
-                if (ImGui.CollapsingHeader("生产 / 采集（" + dlgCount + "）##BindDoLHeader"))
-                {
-                    string[] dolRoles = { "Crafter", "Gatherer" };
-                    foreach (var role in dolRoles)
+                    finally { ImGui.EndDisabled(); }
+                    ImGui.SameLine();
+                    using (UiTheme.PushButton(ButtonKind.Secondary))
                     {
-                        var ids = _indexService.Jobs?.GetJobsInRoleGroup(role);
-                        if (ids == null || ids.Count == 0) continue;
-                        ImGui.TextColored(UiTheme.Primary, RoleGroupCn(role));
-                        for (int j = 0; j < ids.Count; j++)
+                        if (ImGui.Button("清空绑定##BindClearAll", new Vector2(110f, 28f))) { _bindJobs.Clear(); _bindRoles.Clear(); }
+                    }
+
+                    ImGui.Dummy(new Vector2(1f, 6f));
+                    // ---------- 下半区：单独职业精确勾选 ----------
+                    ImGui.TextColored(UiTheme.Amber, "② 单独职业精确勾选");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("· 单独绑定优先级高于职能组");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+
+                    bool gridOpen = ImGui.BeginChild("##WardrobeBindJobGrid", new Vector2(724f, 264f), true);
+                    try
+                    {
+                        if (gridOpen)
                         {
-                            uint jobId = ids[j];
-                            string abbr = WardrobeJobAbbrOf(jobId);
-                            string name = WardrobeJobNameOf(jobId);
-                            string occ = OccupiedSuffixForJob(preset, jobId);
-                            bool on = _bindJobs.Contains(jobId);
-                            if (ImGui.Checkbox(abbr + " " + name + (occ.Length > 0 ? " ⚠" + occ : string.Empty) + "##BindDoLJob_" + jobId, ref on))
+                            const float colW = 140f;
+                            for (int c = 0; c < WardrobeCombatRoleOrder.Length; c++)
                             {
-                                if (on) _bindJobs.Add(jobId); else _bindJobs.Remove(jobId);
+                                string role = WardrobeCombatRoleOrder[c];
+                                var ids = _indexService.Jobs?.GetJobsInRoleGroup(role);
+                                if (c > 0) ImGui.SameLine();
+                                ImGui.BeginGroup();
+                                ImGui.TextColored(UiTheme.Primary, RoleGroupCn(role));
+                                ImGui.Separator();
+                                if (ids == null || ids.Count == 0)
+                                {
+                                    ImGui.TextDisabled("（暂无数据）");
+                                }
+                                else
+                                {
+                                    for (int j = 0; j < ids.Count; j++)
+                                    {
+                                        uint jobId = ids[j];
+                                        string abbr = WardrobeJobAbbrOf(jobId);
+                                        string name = WardrobeJobNameOf(jobId);
+                                        string occ = OccupiedSuffixForJob(preset, jobId);
+                                        bool on = _bindJobs.Contains(jobId);
+                                        if (ImGui.Checkbox(abbr + " " + name + (occ.Length > 0 ? " ⚠" : string.Empty) + "##BindJob_" + jobId, ref on))
+                                        {
+                                            if (on) _bindJobs.Add(jobId); else _bindJobs.Remove(jobId);
+                                        }
+                                        if (occ.Length > 0)
+                                        {
+                                            float wrapStart = ImGui.GetCursorPosX();
+                                            ImGui.PushTextWrapPos(wrapStart + colW - 12f);
+                                            ImGui.TextColored(UiTheme.Amber, occ.TrimStart());
+                                            ImGui.PopTextWrapPos();
+                                            if (ImGui.IsItemHovered()) ImGui.SetTooltip("已有其他套装占用此职业，保存后以新绑定为准" + occ);
+                                        }
+                                    }
+                                }
+                                ImGui.EndGroup();
+                                ImGui.Dummy(new Vector2(colW - ImGui.GetItemRectSize().X + 2f, 1f));
                             }
-                            if ((j % 3) != 2 && j != ids.Count - 1) ImGui.SameLine();
-                            else ImGui.NewLine();
+                            ImGui.Dummy(new Vector2(1f, 4f));
+                            int dlgCount = 0;
+                            try { dlgCount = (_indexService.Jobs?.GetJobsInRoleGroup("Crafter")?.Count ?? 0) + (_indexService.Jobs?.GetJobsInRoleGroup("Gatherer")?.Count ?? 0); } catch { dlgCount = 0; }
+                            if (ImGui.CollapsingHeader("生产 / 采集（" + dlgCount + "）##BindDoLHeader"))
+                            {
+                                string[] dolRoles = { "Crafter", "Gatherer" };
+                                foreach (var role in dolRoles)
+                                {
+                                    var ids = _indexService.Jobs?.GetJobsInRoleGroup(role);
+                                    if (ids == null || ids.Count == 0) continue;
+                                    ImGui.TextColored(UiTheme.Primary, RoleGroupCn(role));
+                                    for (int j = 0; j < ids.Count; j++)
+                                    {
+                                        uint jobId = ids[j];
+                                        string abbr = WardrobeJobAbbrOf(jobId);
+                                        string name = WardrobeJobNameOf(jobId);
+                                        string occ = OccupiedSuffixForJob(preset, jobId);
+                                        bool on = _bindJobs.Contains(jobId);
+                                        if (ImGui.Checkbox(abbr + " " + name + (occ.Length > 0 ? " ⚠" + occ : string.Empty) + "##BindDoLJob_" + jobId, ref on))
+                                        {
+                                            if (on) _bindJobs.Add(jobId); else _bindJobs.Remove(jobId);
+                                        }
+                                        if ((j % 3) != 2 && j != ids.Count - 1) ImGui.SameLine();
+                                        else ImGui.NewLine();
+                                    }
+                                    ImGui.Dummy(new Vector2(1f, 2f));
+                                }
+                            }
                         }
-                        ImGui.Dummy(new Vector2(1f, 2f));
                     }
+                    finally
+                    {
+                        ImGui.EndChild();
+                    }
+                    ImGui.TextDisabled("已选：职能组 " + _bindRoles.Count + " 个 · 单独职业 " + _bindJobs.Count + " 个。单独勾选的职业优先于职能组；「全职业兜底」仅在没有任何更具体绑定时生效。");
+                    ImGui.Dummy(new Vector2(1f, 4f));
+                    using (UiTheme.PushButton(ButtonKind.Primary))
+                    {
+                        if (ImGui.Button("保存绑定##BindSaveJobs", new Vector2(130f, 32f)))
+                        {
+                            bool ok = _presetService.SetPresetBindings(preset, _bindJobs, _bindRoles, out var fb);
+                            if (ok)
+                            {
+                                _saveConfig();
+                                SetToast(string.IsNullOrEmpty(fb) ? "已保存职业绑定" : fb, false);
+                                ImGui.CloseCurrentPopup();
+                            }
+                            else
+                            {
+                                SetToast(string.IsNullOrEmpty(fb) ? "保存绑定失败" : fb, true);
+                            }
+                        }
+                    }
+                    ImGui.SameLine();
+                    if (ImGui.Button("取消##BindJobsCancel", new Vector2(90f, 32f))) ImGui.CloseCurrentPopup();
                 }
-            }
-            ImGui.EndChild();
-            ImGui.TextDisabled("已选：职能组 " + _bindRoles.Count + " 个 · 单独职业 " + _bindJobs.Count + " 个。单独勾选的职业优先于职能组；「全职业兜底」仅在没有任何更具体绑定时生效。");
-            ImGui.Dummy(new Vector2(1f, 4f));
-            using (UiTheme.PushButton(ButtonKind.Primary))
-            {
-                if (ImGui.Button("保存绑定##BindSaveJobs", new Vector2(130f, 32f)))
+                finally
                 {
-                    bool ok = _presetService.SetPresetBindings(preset, _bindJobs, _bindRoles, out var fb);
-                    if (ok)
-                    {
-                        _saveConfig();
-                        SetToast(string.IsNullOrEmpty(fb) ? "已保存职业绑定" : fb, false);
-                        ImGui.CloseCurrentPopup();
-                    }
-                    else
-                    {
-                        SetToast(string.IsNullOrEmpty(fb) ? "保存绑定失败" : fb, true);
-                    }
+                    ImGui.EndPopup();
                 }
             }
-            ImGui.SameLine();
-            if (ImGui.Button("取消##BindJobsCancel", new Vector2(90f, 32f))) ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
         }
-        PopWardrobePopupStyle();
+        finally
+        {
+            PopWardrobePopupStyle();
+        }
     }
 
     // ===================== 确认删除弹窗 =====================
     private void DrawConfirmDeletePopup()
     {
         PushWardrobePopupStyle(20f, 16f);
-        bool open = true;
-        if (ImGui.BeginPopupModal("确认删除##WardrobeConfirmDelete", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
-        {
-            bool isPreset = string.Equals(_confirmDeleteKind, "preset", StringComparison.OrdinalIgnoreCase);
-            string kindCn = isPreset ? "套装搭配" : "角色卡";
-            ImGui.TextColored(UiTheme.Coral, "删除" + kindCn + "？");
-            ImGui.Dummy(new Vector2(1f, 2f));
-            ImGui.PushTextWrapPos(380f);
-            ImGui.TextWrapped("即将删除「" + (_confirmDeleteLabel ?? string.Empty) + "」。" +
-                (isPreset ? "如果当前身上正穿着这套搭配，会先还原到穿它之前的样子；已拍下的封面图会留在预览缓存里，需要时可手动清理。" : "只删除这张角色卡的记录与封面关联，不会改变当前角色的种族 / 捏脸 / 颜色。"));
-            ImGui.PopTextWrapPos();
-            ImGui.TextDisabled("此操作不可撤销。");
-            ImGui.Dummy(new Vector2(1f, 6f));
-            using (UiTheme.PushButton(ButtonKind.Danger))
-            {
-                if (ImGui.Button("确认删除##ConfirmDeleteOk", new Vector2(130f, 32f)))
-                {
-                    bool ok = false; string fb = string.Empty;
-                    if (isPreset)
-                    {
-                        var p = _config.Presets?.FirstOrDefault(x => x != null && string.Equals(x.Id, _confirmDeleteId, StringComparison.OrdinalIgnoreCase));
-                        if (p != null)
-                        {
-                            ok = _presetService.DeletePreset(p, out fb);
-                            if (ok)
-                            {
-                                if (string.Equals(_wardrobeSelectedPresetId, p.Id, StringComparison.OrdinalIgnoreCase)) _wardrobeSelectedPresetId = string.Empty;
-                                _cardImageIndex.Remove(PresetPreviewKey(p.Id));
-                                _saveConfig();
-                            }
-                        }
-                        else { fb = "这套搭配已不在列表中。"; ok = true; }
-                    }
-                    else
-                    {
-                        var card = _config.CharacterCards?.FirstOrDefault(x => x != null && string.Equals(x.Id, _confirmDeleteId, StringComparison.OrdinalIgnoreCase));
-                        if (card != null)
-                        {
-                            ok = _wardrobe.DeleteCharacterCard(card, out fb);
-                            if (ok)
-                            {
-                                if (string.Equals(_wardrobeSelectedCardId, card.Id, StringComparison.OrdinalIgnoreCase)) _wardrobeSelectedCardId = string.Empty;
-                                _cardImageIndex.Remove(CardPreviewKey(card.Id));
-                                _saveConfig();
-                            }
-                        }
-                        else { fb = "这张角色卡已不在列表中。"; ok = true; }
-                    }
-                    if (ok) _previewCache.ClearMemoryCache();
-                    SetToast(string.IsNullOrEmpty(fb) ? (ok ? "已删除" : "删除失败") : fb, !ok);
-                    ImGui.CloseCurrentPopup();
-                }
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("取消##ConfirmDeleteCancel", new Vector2(90f, 32f))) ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
-        }
-        PopWardrobePopupStyle();
-    }
-
-    // ===================== 🎨 精调（4-Tab 浮窗） =====================
-    private static readonly (EquipSlot Slot, string Label)[] FineTuneDyeSlots =
-    {
-        (EquipSlot.Head, "头"), (EquipSlot.Body, "衣"), (EquipSlot.Hands, "手"), (EquipSlot.Legs, "腿"), (EquipSlot.Feet, "脚"),
-        (EquipSlot.MainHand, "主手"), (EquipSlot.OffHand, "副手"), (EquipSlot.Ears, "耳"), (EquipSlot.Neck, "颈"), (EquipSlot.Wrists, "腕"),
-        (EquipSlot.RFinger, "右戒"), (EquipSlot.LFinger, "左戒"),
-    };
-
-    private static readonly (EquipSlot Slot, string Label)[] FineTuneHideSlots =
-    {
-        (EquipSlot.Head, "头"), (EquipSlot.Body, "衣"), (EquipSlot.Hands, "手"), (EquipSlot.Legs, "腿"), (EquipSlot.Feet, "脚"),
-        (EquipSlot.Ears, "耳"), (EquipSlot.Neck, "颈"), (EquipSlot.Wrists, "腕"), (EquipSlot.RFinger, "右戒"), (EquipSlot.LFinger, "左戒"),
-    };
-
-    private static string FineTuneSlotLabel(EquipSlot slot)
-    {
-        foreach (var def in FineTuneDyeSlots) if (def.Slot == slot) return def.Label;
-        return slot.ToString();
-    }
-
-    private static string FineTuneSlotFullLabel(EquipSlot slot) => slot switch
-    {
-        EquipSlot.MainHand => "主手",
-        EquipSlot.OffHand => "副手",
-        EquipSlot.Head => "头部",
-        EquipSlot.Body => "身体（上衣）",
-        EquipSlot.Hands => "手部",
-        EquipSlot.Legs => "腿部",
-        EquipSlot.Feet => "脚部",
-        EquipSlot.Ears => "耳环",
-        EquipSlot.Neck => "颈部（项链）",
-        EquipSlot.Wrists => "腕部",
-        EquipSlot.RFinger => "右戒",
-        EquipSlot.LFinger => "左戒",
-        _ => slot.ToString(),
-    };
-
-    private static string TargetKindLabel(string? kind)
-    {
-        var k = (kind ?? string.Empty).Trim();
-        if (k.Equals("Player", StringComparison.OrdinalIgnoreCase)) return "玩家";
-        if (k.Equals("Pet", StringComparison.OrdinalIgnoreCase)) return "宠物";
-        if (k.Equals("Npc", StringComparison.OrdinalIgnoreCase)) return "NPC";
-        return k.Length == 0 ? "NPC" : k;
-    }
-
-    private static Vector4 FineTuneStainColor(uint rgb)
-    {
-        float r = ((rgb >> 16) & 0xFF) / 255f;
-        float g = ((rgb >> 8) & 0xFF) / 255f;
-        float b = (rgb & 0xFF) / 255f;
-        return new Vector4(r, g, b, 1f);
-    }
-
-    private static string FineTuneStainName(IReadOnlyList<(byte Id, string Name, uint ColorRgba, byte Shade)> stains, byte id)
-    {
-        if (id == 0) return "无染色";
-        foreach (var s in stains) if (s.Id == id) return s.Name;
-        return "#" + id;
-    }
-
-    // 固定尺寸的衣橱弹窗：每次打开时居中，之后可拖动；尺寸不做持久化。
-    private static void SetNextWardrobePopupSizeCentered(float width, float height)
-    {
-        Vector2 center;
         try
         {
-            var vp = ImGui.GetMainViewport();
-            center = vp.WorkPos + vp.WorkSize * 0.5f;
-        }
-        catch
-        {
-            center = ImGui.GetIO().DisplaySize * 0.5f;
-        }
-        ImGui.SetNextWindowPos(center, ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
-        ImGui.SetNextWindowSize(new Vector2(width, height), ImGuiCond.Always);
-    }
-
-    private void ResetFineTunePopupState()
-    {
-        _fineTuneMetaLoaded = false;
-        _fineTuneMetaHat = true;
-        _fineTuneMetaVisor = false;
-        _fineTuneMetaWeapon = true;
-        _fineTuneDyeLoaded = false;
-        _fineTuneLoadedDyeSlot = null;
-        _fineTuneDyeSlot = EquipSlot.Body;
-        _fineTuneDyeChannel = 0;
-        _fineTuneDyeStain1 = 0;
-        _fineTuneDyeStain2 = 0;
-        _fineTuneStainSearch = string.Empty;
-        _fineTuneGlassesSearch = string.Empty;
-        _fineTuneGlassesId = null;
-        _fineTuneHairLoaded = false;
-        _fineTuneHairColor = 0;
-        _fineTuneHighlightEnabled = false;
-        _fineTuneHighlightColor = 0;
-        _heelSliderOffset = _simpleHeels?.IsAvailable == true && _simpleHeels.TryGetCurrentHeelOffset(out var currentHeel)
-            ? Math.Clamp(currentHeel, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight)
-            : 0f;
-    }
-
-    private void DrawFineTunePopup()
-    {
-        PushWardrobePopupStyle(16f, 14f);
-        SetNextWardrobePopupSizeCentered(420f, 520f);
-        bool open = true;
-        var flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoResize;
-        if (ImGui.BeginPopupModal(FineTunePopupTitle, ref open, flags))
-        {
-            bool available = _appearance.IsAvailable;
-            if (available && !_fineTuneMetaLoaded)
+            bool open = true;
+            if (ImGui.BeginPopupModal("确认删除##WardrobeConfirmDelete", ref open, WardrobePopupFlags | ImGuiWindowFlags.NoResize))
             {
-                _fineTuneMetaLoaded = true;
-                _fineTuneMetaHat = _appearance.TryGetMetaState("hat", out var hatState) ? hatState : true;
-                _fineTuneMetaVisor = _appearance.TryGetMetaState("visor", out var visorState) && visorState;
-                _fineTuneMetaWeapon = _appearance.TryGetMetaState("weapon", out var weaponState) ? weaponState : true;
-            }
-
-            // 标题行：标题 + 右侧关闭按钮
-            if (ImGui.BeginTable("##ftHeader", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
-            {
-                ImGui.TableSetupColumn("##ftHeaderTitle", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("##ftHeaderClose", ImGuiTableColumnFlags.WidthFixed, 30f);
-                ImGui.TableNextColumn();
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextColored(UiTheme.Primary, "🎨 精调");
-                ImGui.SameLine();
-                ImGui.TextDisabled("· 实时作用于本地玩家");
-                ImGui.TableNextColumn();
-                if (ImGui.Button("✕##FineTuneClose", new Vector2(28f, 24f))) ImGui.CloseCurrentPopup();
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("关闭精调浮窗");
-                ImGui.EndTable();
-            }
-            if (!available)
-            {
-                ImGui.Dummy(new Vector2(1f, 2f));
-                ImGui.PushTextWrapPos(0f);
-                ImGui.TextColored(UiTheme.WithAlpha(UiTheme.Amber, 0.95f), "🌸 Glamourer 暂未就绪：开关、染色、眼镜与发色先置灰，等 Glamourer 连接后重新打开本窗口即可使用；「目标绑定」页仍可管理已有绑定。");
-                ImGui.PopTextWrapPos();
-            }
-            ImGui.Dummy(new Vector2(1f, 4f));
-
-            if (ImGui.BeginTabBar("##ftTabBar", ImGuiTabBarFlags.None))
-            {
-                if (ImGui.BeginTabItem("开关与隐藏##ftTabStates"))
+                try
                 {
-                    ImGui.BeginDisabled(!available);
-                    DrawFineTuneStatesTab();
-                    ImGui.EndDisabled();
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("双通道染色##ftTabDye"))
-                {
-                    ImGui.BeginDisabled(!available);
-                    DrawFineTuneDyeTab(available);
-                    ImGui.EndDisabled();
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("眼镜与发色##ftTabHair"))
-                {
-                    ImGui.BeginDisabled(!available);
-                    DrawFineTuneGlassesAndHairTab(available);
-                    ImGui.EndDisabled();
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("高跟##ftTabHeel"))
-                {
-                    DrawFineTuneHeelTab();
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("目标绑定##ftTabBindings"))
-                {
-                    DrawFineTuneBindingsTab();
-                    ImGui.EndTabItem();
-                }
-                ImGui.EndTabBar();
-            }
-            ImGui.EndPopup();
-        }
-        PopWardrobePopupStyle();
-    }
-
-    // ---- Tab：高跟（原主界面独立弹窗迁入精调统一管理） ----
-    private void DrawFineTuneHeelTab()
-    {
-        ImGui.TextColored(UiTheme.Primary, "👠 高跟高度");
-        ImGui.SameLine();
-        ImGui.TextDisabled("· 实时作用于本地玩家（米）");
-        ImGui.Dummy(new Vector2(1f, 2f));
-
-        bool available = _simpleHeels?.IsAvailable == true;
-        if (!available) ImGui.TextDisabled("SimpleHeels 未启用");
-        else ImGui.TextDisabled(_simpleHeels!.StatusText);
-
-        bool auto = _config.AutoApplyHeelHeight;
-        if (ImGui.Checkbox("试穿脚部 / 套装时自动调高跟##FtHeelAutoApply", ref auto))
-        {
-            _config.AutoApplyHeelHeight = auto;
-            _saveConfig();
-        }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("优先用你手动记住的高度，其次解析 Mod 名称/描述/已选子选项，未命中则恢复 SimpleHeels 自身规则。");
-
-        ImGui.Dummy(new Vector2(1f, 4f));
-        if (!available) ImGui.BeginDisabled();
-        ImGui.SetNextItemWidth(-1f);
-        bool changed = ImGui.SliderFloat("##FtHeelSlider", ref _heelSliderOffset, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight, "%.3f m");
-        if (changed && _simpleHeels != null)
-        {
-            if (!_simpleHeels.TrySetLocalHeelOffset(_heelSliderOffset))
-                SetToast("SimpleHeels 当前不可用，高跟未应用", true);
-        }
-        if (ImGui.IsItemDeactivatedAfterEdit()) PersistCurrentHeelToShoe();
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("拖动实时调整；松开时若正在试穿脚部/整套 Mod，会记住这只鞋的高度。");
-
-        ImGui.Dummy(new Vector2(1f, 4f));
-        using (UiTheme.PushButton(ButtonKind.Secondary))
-        {
-            if (ImGui.Button("归零 (0.00)##FtHeelZero", new Vector2(124f, 28f)))
-            {
-                _heelSliderOffset = 0f;
-                if (_simpleHeels?.TrySetLocalHeelOffset(0f) == true)
-                {
-                    PersistCurrentHeelToShoe();
-                    SetToast("高跟已归零 (0.000 m)");
-                }
-            }
-        }
-        ImGui.SameLine(0f, 6f);
-        using (UiTheme.PushButton(ButtonKind.Secondary))
-        {
-            if (ImGui.Button("恢复 SimpleHeels 规则##FtHeelNative", new Vector2(0f, 28f)))
-            {
-                if (_simpleHeels?.TryClearLocalHeelOverride() == true)
-                {
-                    if (_simpleHeels.TryGetCurrentHeelOffset(out var nativeOffset))
-                        _heelSliderOffset = Math.Clamp(nativeOffset, SimpleHeelsAdapter.MinSliderHeight, SimpleHeelsAdapter.MaxSliderHeight);
-                    SetToast("已清除 Mixwell 临时高跟，恢复 SimpleHeels 自身规则");
-                }
-                else SetToast("SimpleHeels 当前不可用，未改动规则", true);
-            }
-        }
-        if (!available) ImGui.EndDisabled();
-
-        ImGui.Dummy(new Vector2(1f, 4f));
-        ImGui.PushTextWrapPos(0f);
-        ImGui.TextDisabled("拖到 -0.15 ~ +0.30 m；自动解析仅在 -0.10 ~ +0.35 m 内识别，避免误判版本号。");
-        ImGui.PopTextWrapPos();
-    }
-
-    // ===================== 7 步交互式聚光灯新手引导 =====================
-    /// <summary>顶栏「新手引导」按钮：未开启时从第 1 步启动，已开启时再点一次关闭。</summary>
-    private void ToggleGuideTour()
-    {
-        if (_guideTourActive)
-        {
-            CloseGuideTour();
-            return;
-        }
-        _guideTourActive = true;
-        _guideStep = 0;
-        _guideTourPositioned = false;
-        _guideTargetHasRect = false;
-        ApplyGuideStepContext(0);
-    }
-
-    private void CloseGuideTour()
-    {
-        _guideTourActive = false;
-        _guideTargetHasRect = false;
-        _guideTourPositioned = false;
-    }
-
-    private void SetGuideStep(int step)
-    {
-        _guideStep = Math.Clamp(step, 0, GuideStepCount - 1);
-        _guideTargetHasRect = false;
-        ApplyGuideStepContext(_guideStep);
-    }
-
-    /// <summary>切到当前步骤对应的真实页面；只切分类，绝不在这里调用 SetWindowPos 挪动主窗口。</summary>
-    private void ApplyGuideStepContext(int step)
-    {
-        string? targetCategory = step switch
-        {
-            // step 0：我的搭配 / 角色卡（以及没有兼容筛选的收藏）自动切到「上衣」，搜索栏旁才会出现兼容当前体型的勾选框。
-            0 when !WardrobeModCategories.Contains(_wardrobeCategory) => "上衣",
-            1 => "我的搭配",
-            4 => "角色卡",
-            _ => null,
-        };
-        if (targetCategory != null && _wardrobeCategory != targetCategory)
-        {
-            _wardrobeCategory = targetCategory;
-            _subOptionOpen = false;
-        }
-    }
-
-    /// <summary>在真实控件绘制之后调用：仅当引导开启且当前步骤匹配时，记住该控件的屏幕矩形供聚光灯高亮。</summary>
-    private void RememberGuideTarget(int step)
-    {
-        if (!_guideTourActive || _guideStep != step) return;
-        _guideTargetMin = ImGui.GetItemRectMin();
-        _guideTargetMax = ImGui.GetItemRectMax();
-        _guideTargetHasRect = true;
-    }
-
-    private void PositionGuideTourBesideMainWindow()
-    {
-        Vector2 mainPos = ImGui.GetWindowPos();
-        Vector2 mainSize = ImGui.GetWindowSize();
-        if (!TryGetWindowWorkArea(out Vector2 workPos, out Vector2 workSize))
-        {
-            workPos = Vector2.Zero;
-            workSize = ImGui.GetIO().DisplaySize;
-        }
-        const float guideW = 330f;
-        const float gap = 12f;
-        const float estH = 210f;
-        // 默认吸附在主窗口左侧；左侧被屏幕边缘挡住就贴到右侧；最后夹在当前工作区内，保证卡片完整可见。
-        float x = mainPos.X - guideW - gap;
-        if (x < workPos.X) x = mainPos.X + mainSize.X + gap;
-        float maxX = workPos.X + MathF.Max(0f, workSize.X - guideW);
-        x = Math.Clamp(x, workPos.X, MathF.Max(workPos.X, maxX));
-        float maxY = workPos.Y + MathF.Max(0f, workSize.Y - estH);
-        float y = Math.Clamp(mainPos.Y + 24f, workPos.Y, MathF.Max(workPos.Y, maxY));
-        ImGui.SetNextWindowPos(new Vector2(x, y), ImGuiCond.Always);
-    }
-
-    /// <summary>
-    /// 小巧悬浮引导卡片：固定在主窗口旁边的空位（首次打开定位，之后可自由拖动），宽约 330、高度自适应。
-    /// 不使用 BeginPopupModal，不阻塞背景；Begin/End 严格成对（无论 Begin 返回 true/false 都 End）。
-    /// </summary>
-    private void DrawGuideTour()
-    {
-        if (!_guideTourActive) return;
-        if (!_guideTourPositioned)
-        {
-            PositionGuideTourBesideMainWindow();
-            _guideTourPositioned = true;
-        }
-
-        bool open = true;
-        var flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoSavedSettings;
-        ImGui.SetNextWindowSizeConstraints(new Vector2(330f, 0f), new Vector2(330f, float.MaxValue));
-        try
-        {
-            if (ImGui.Begin("Mixwell 新手引导###WardrobeGuideTour", ref open, flags))
-            {
-                var step = GuideTourSteps[_guideStep];
-                ImGui.TextColored(UiTheme.Primary, $"第 {_guideStep + 1} / {GuideStepCount} 步");
-                ImGui.SameLine();
-                ImGui.TextDisabled("· 交互式新手引导");
-                ImGui.Dummy(new Vector2(1f, 2f));
-                ImGui.TextColored(UiTheme.Text, step.Title);
-                ImGui.Dummy(new Vector2(1f, 3f));
-                ImGui.PushTextWrapPos(0f);
-                ImGui.TextColored(UiTheme.WithAlpha(UiTheme.TextMuted, 0.98f), step.Description);
-                ImGui.PopTextWrapPos();
-                ImGui.Dummy(new Vector2(1f, 6f));
-
-                // 可选「试一下」：直接打开该步骤介绍的真实功能入口。
-                if (_guideStep == 2)
-                {
-                    string tryLabel = "打开精调试试";
-                    using (UiTheme.PushPillButton(ButtonKind.Secondary))
+                    bool isPreset = string.Equals(_confirmDeleteKind, "preset", StringComparison.OrdinalIgnoreCase);
+                    string kindCn = isPreset ? "套装搭配" : "角色卡";
+                    ImGui.TextColored(UiTheme.Coral, "删除" + kindCn + "？");
+                    ImGui.Dummy(new Vector2(1f, 2f));
+                    ImGui.PushTextWrapPos(380f);
+                    ImGui.TextWrapped("即将删除「" + (_confirmDeleteLabel ?? string.Empty) + "」。" +
+                        (isPreset ? "如果当前身上正穿着这套搭配，会先还原到穿它之前的样子；已拍下的封面图会留在预览缓存里，需要时可手动清理。" : "只删除这张角色卡的记录与封面关联，不会改变当前角色的种族 / 捏脸 / 颜色。"));
+                    ImGui.PopTextWrapPos();
+                    ImGui.TextDisabled("此操作不可撤销。");
+                    ImGui.Dummy(new Vector2(1f, 6f));
+                    using (UiTheme.PushButton(ButtonKind.Danger))
                     {
-                        if (ImGui.Button(tryLabel + "##GuideTryFineTune", new Vector2(ImGui.CalcTextSize(tryLabel).X + 30f, 28f)))
-                            _openFineTunePopup = true;
+                        if (ImGui.Button("确认删除##ConfirmDeleteOk", new Vector2(130f, 32f)))
+                        {
+                            bool ok = false; string fb = string.Empty;
+                            if (isPreset)
+                            {
+                                var p = _config.Presets?.FirstOrDefault(x => x != null && string.Equals(x.Id, _confirmDeleteId, StringComparison.OrdinalIgnoreCase));
+                                if (p != null)
+                                {
+                                    ok = _presetService.DeletePreset(p, out fb);
+                                    if (ok)
+                                    {
+                                        if (string.Equals(_wardrobeSelectedPresetId, p.Id, StringComparison.OrdinalIgnoreCase)) _wardrobeSelectedPresetId = string.Empty;
+                                        _cardImageIndex.Remove(PresetPreviewKey(p.Id));
+                                        _saveConfig();
+                                    }
+                                }
+                                else { fb = "这套搭配已不在列表中。"; ok = true; }
+                            }
+                            else
+                            {
+                                var card = _config.CharacterCards?.FirstOrDefault(x => x != null && string.Equals(x.Id, _confirmDeleteId, StringComparison.OrdinalIgnoreCase));
+                                if (card != null)
+                                {
+                                    ok = _wardrobe.DeleteCharacterCard(card, out fb);
+                                    if (ok)
+                                    {
+                                        if (string.Equals(_wardrobeSelectedCardId, card.Id, StringComparison.OrdinalIgnoreCase)) _wardrobeSelectedCardId = string.Empty;
+                                        _cardImageIndex.Remove(CardPreviewKey(card.Id));
+                                        _saveConfig();
+                                    }
+                                }
+                                else { fb = "这张角色卡已不在列表中。"; ok = true; }
+                            }
+                            if (ok) _previewCache.ClearMemoryCache();
+                            SetToast(string.IsNullOrEmpty(fb) ? (ok ? "已删除" : "删除失败") : fb, !ok);
+                            ImGui.CloseCurrentPopup();
+                        }
                     }
-                    ImGui.Dummy(new Vector2(1f, 4f));
+                    ImGui.SameLine();
+                    if (ImGui.Button("取消##ConfirmDeleteCancel", new Vector2(90f, 32f))) ImGui.CloseCurrentPopup();
                 }
-                else if (_guideStep == 3)
+                finally
                 {
-                    string tryLabel = "打开高跟试试";
-                    using (UiTheme.PushPillButton(ButtonKind.Secondary))
-                    {
-                        if (ImGui.Button(tryLabel + "##GuideTryHeels", new Vector2(ImGui.CalcTextSize(tryLabel).X + 30f, 28f)))
-                            _openHeelPopup = true;
-                    }
-                    ImGui.Dummy(new Vector2(1f, 4f));
-                }
-
-                using (UiTheme.PushPillButton(ButtonKind.Secondary))
-                {
-                    ImGui.BeginDisabled(_guideStep <= 0);
-                    if (ImGui.Button("上一步##GuidePrevStep", new Vector2(72f, 28f)) && _guideStep > 0)
-                        SetGuideStep(_guideStep - 1);
-                    ImGui.EndDisabled();
-                }
-                ImGui.SameLine(0f, 6f);
-                using (UiTheme.PushPillButton(ButtonKind.Primary))
-                {
-                    string nextLabel = _guideStep >= GuideStepCount - 1 ? "完成##GuideNextStep" : "下一步##GuideNextStep";
-                    if (ImGui.Button(nextLabel, new Vector2(84f, 28f)))
-                    {
-                        if (_guideStep >= GuideStepCount - 1) CloseGuideTour();
-                        else SetGuideStep(_guideStep + 1);
-                    }
-                }
-                ImGui.SameLine(0f, 6f);
-                using (UiTheme.PushPillButton(ButtonKind.Chip))
-                {
-                    if (ImGui.Button("退出##GuideExitTour", new Vector2(56f, 28f))) CloseGuideTour();
+                    ImGui.EndPopup();
                 }
             }
         }
         finally
         {
-            // ImGui.Begin 无论返回 true 还是 false，都必须成对调用 End；异常路径也不破坏窗口栈。
-            ImGui.End();
-        }
-
-        if (!open || !_guideTourActive)
-        {
-            CloseGuideTour();
-            return;
-        }
-        DrawGuideSpotlight();
-    }
-
-    /// <summary>
-    /// 金色双层圆角脉动聚光灯：画在 ForegroundDrawList 上，不触碰 ImGui.GetStyle()。
-    /// 外层外扩 4px 做呼吸光带，内层外扩 2px 做清晰金线；透明度由时间正弦驱动。
-    /// </summary>
-    private void DrawGuideSpotlight()
-    {
-        if (!_guideTourActive || !_guideTargetHasRect) return;
-        var dl = ImGui.GetForegroundDrawList();
-        float pulse = 0.5f + 0.5f * MathF.Sin((float)DateTime.UtcNow.TimeOfDay.TotalSeconds * 4.2f);
-        Vector4 gold = new(1.00f, 0.78f, 0.28f, 1f);
-        Vector2 outerMin = _guideTargetMin - new Vector2(4f, 4f);
-        Vector2 outerMax = _guideTargetMax + new Vector2(4f, 4f);
-        dl.AddRect(outerMin, outerMax, UiTheme.U32(new Vector4(gold.X, gold.Y, gold.Z, 0.26f + 0.34f * pulse)), 9f, ImDrawFlags.RoundCornersAll, 3.5f);
-        Vector2 innerMin = _guideTargetMin - new Vector2(2f, 2f);
-        Vector2 innerMax = _guideTargetMax + new Vector2(2f, 2f);
-        dl.AddRect(innerMin, innerMax, UiTheme.U32(new Vector4(1.00f, 0.90f, 0.55f, 0.62f + 0.34f * pulse)), 7f, ImDrawFlags.RoundCornersAll, 1.6f);
-    }
-
-    // ---- Tab 1：开关与隐藏 ----
-    private void DrawFineTuneStatesTab()
-    {
-        ImGui.TextColored(UiTheme.Primary, "显示开关");
-        ImGui.SameLine();
-        ImGui.TextDisabled("· 只切外观，不改装备");
-        ImGui.Dummy(new Vector2(1f, 2f));
-        if (ImGui.BeginTable("##ftMetaRow", 3, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings))
-        {
-            ImGui.TableNextColumn();
-            var hat = DrawFineTuneMetaButton("ftMetaHat", "hat", "头盔显示", "Glamourer HatState：显示 / 隐藏头部装备（只改外观显示，不改动实际装备）。", _fineTuneMetaHat);
-            if (hat.HasValue) _fineTuneMetaHat = hat.Value;
-            ImGui.TableNextColumn();
-            var visor = DrawFineTuneMetaButton("ftMetaVisor", "visor", "面罩", "Glamourer VisorState：打开 / 合上面罩。", _fineTuneMetaVisor);
-            if (visor.HasValue) _fineTuneMetaVisor = visor.Value;
-            ImGui.TableNextColumn();
-            var weapon = DrawFineTuneMetaButton("ftMetaWeapon", "weapon", "武器显示", "Glamourer WeaponState：显示 / 收起当前武器（只改外观显示，不改动实际装备）。", _fineTuneMetaWeapon);
-            if (weapon.HasValue) _fineTuneMetaWeapon = weapon.Value;
-            ImGui.EndTable();
-        }
-        ImGui.Dummy(new Vector2(1f, 6f));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(1f, 6f));
-        ImGui.TextColored(UiTheme.Primary, "皇帝的新衣 · 一键隐藏");
-        ImGui.SameLine();
-        ImGui.TextDisabled("· 只替换部位外观");
-        ImGui.Dummy(new Vector2(1f, 2f));
-        if (ImGui.BeginTable("##ftHideGrid", 5, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings))
-        {
-            foreach (var def in FineTuneHideSlots)
-            {
-                ImGui.TableNextColumn();
-                float bw = MathF.Max(36f, ImGui.GetContentRegionAvail().X);
-                using (UiTheme.PushPillButton(ButtonKind.Chip))
-                {
-                    if (ImGui.Button(def.Label + "##ftHide_" + (int)def.Slot, new Vector2(bw, 30f)))
-                    {
-                        bool ok = _appearance.TryHideEquipmentSlot(def.Slot);
-                        SetToast(ok ? "已用「皇帝的新衣」隐藏「" + def.Label + "」部位的外观" : "隐藏「" + def.Label + "」部位失败：请确认 Glamourer 已连接", !ok);
-                    }
-                }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("一键隐藏「" + FineTuneSlotFullLabel(def.Slot) + "」：把该部位替换为皇帝的新衣原版道具（只改外观，不动背包与实际装备）。");
-            }
-            ImGui.EndTable();
-        }
-        ImGui.Dummy(new Vector2(1f, 10f));
-        float restoreW = MathF.Max(120f, ImGui.GetContentRegionAvail().X);
-        using (UiTheme.PushButton(ButtonKind.Amber))
-        {
-            if (ImGui.Button("全部还原外观##ftRestoreAll", new Vector2(restoreW, 34f)))
-            {
-                bool ok = _appearance.RevertPlayer();
-                if (ok)
-                {
-                    _fineTuneMetaLoaded = false;
-                    _fineTuneHairLoaded = false;
-                    _fineTuneDyeLoaded = false;
-                    _fineTuneLoadedDyeSlot = null;
-                    _fineTuneGlassesId = null;
-                    SetToast("已全部还原外观：Glamourer 已将本地玩家恢复为游戏原生外观（不会卸载已启用的 Mod）");
-                }
-                else
-                {
-                    SetToast("全部还原外观失败：请确认 Glamourer 已连接", true);
-                }
-            }
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("撤销 Glamourer 对本地玩家施加的全部外观改动（装备外观、染色、眼镜、发色等），恢复游戏原生外观；不会卸载 Penumbra 里已启用的 Mod。");
-    }
-
-    private bool? DrawFineTuneMetaButton(string id, string metaKind, string label, string tip, bool current)
-    {
-        bool? result = null;
-        float bw = MathF.Max(60f, ImGui.GetContentRegionAvail().X);
-        using (UiTheme.PushPillButton(current ? ButtonKind.ChipActive : ButtonKind.Chip))
-        {
-            if (ImGui.Button(label + "：" + (current ? "开" : "关") + "##" + id, new Vector2(bw, 30f)))
-            {
-                bool target = !current;
-                bool ok = _appearance.TrySetMetaState(metaKind, target);
-                if (ok)
-                {
-                    result = target;
-                    SetToast("已" + (target ? "开启" : "关闭") + "「" + label + "」");
-                }
-                else
-                {
-                    SetToast("切换「" + label + "」失败：请确认 Glamourer 已连接", true);
-                }
-            }
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip(tip + "\n当前：" + (current ? "开" : "关") + " · 点击" + (current ? "关闭" : "开启"));
-        return result;
-    }
-
-    // ---- Tab 2：7.0 双通道染色 ----
-    private void EnsureFineTuneDyeLoaded(bool available)
-    {
-        if (!available || (_fineTuneDyeLoaded && _fineTuneLoadedDyeSlot == _fineTuneDyeSlot)) return;
-        _fineTuneDyeLoaded = true;
-        _fineTuneLoadedDyeSlot = _fineTuneDyeSlot;
-        if (_appearance.TryGetCurrentSlotDyes(_fineTuneDyeSlot, out var s1, out var s2))
-        {
-            _fineTuneDyeStain1 = s1;
-            _fineTuneDyeStain2 = s2;
-        }
-        else
-        {
-            _fineTuneDyeStain1 = 0;
-            _fineTuneDyeStain2 = 0;
+            PopWardrobePopupStyle();
         }
     }
 
-    private void ApplyFineTuneStain(byte stainId, string stainName)
-    {
-        if (!_appearance.IsAvailable) { SetToast("Glamourer 未连接，无法染色。", true); return; }
-        byte s1 = _fineTuneDyeStain1, s2 = _fineTuneDyeStain2;
-        if (_fineTuneDyeChannel == 0) s1 = stainId; else s2 = stainId;
-        bool ok = _appearance.TrySetSlotDyes(_fineTuneDyeSlot, s1, s2);
-        string slotLabel = FineTuneSlotLabel(_fineTuneDyeSlot);
-        if (ok)
-        {
-            _fineTuneDyeStain1 = s1;
-            _fineTuneDyeStain2 = s2;
-            SetToast("已把「" + slotLabel + "」槽 " + (_fineTuneDyeChannel + 1) + " 染成「" + stainName + "」（#" + stainId + "）");
-        }
-        else
-        {
-            SetToast("染色失败：请确认「" + slotLabel + "」当前穿着装备且 Glamourer 已连接", true);
-        }
-    }
-
-    private void ClearFineTuneCurrentDyeSlot()
-    {
-        byte s1 = _fineTuneDyeStain1, s2 = _fineTuneDyeStain2;
-        if (_fineTuneDyeChannel == 0) s1 = 0; else s2 = 0;
-        bool ok = _appearance.TrySetSlotDyes(_fineTuneDyeSlot, s1, s2);
-        string slotLabel = FineTuneSlotLabel(_fineTuneDyeSlot);
-        if (ok)
-        {
-            _fineTuneDyeStain1 = s1;
-            _fineTuneDyeStain2 = s2;
-            SetToast("已清除「" + slotLabel + "」槽 " + (_fineTuneDyeChannel + 1) + " 的染色");
-        }
-        else
-        {
-            SetToast("清除染色失败：请确认「" + slotLabel + "」当前穿着装备且 Glamourer 已连接", true);
-        }
-    }
-
-    private void DrawFineTuneDyeTab(bool available)
-    {
-        ImGui.TextDisabled("部位（12 个装备槽，实时作用于本地玩家）");
-        ImGui.Dummy(new Vector2(1f, 1f));
-        if (ImGui.BeginTable("##ftDyeSlots", 6, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings))
-        {
-            foreach (var def in FineTuneDyeSlots)
-            {
-                ImGui.TableNextColumn();
-                bool selected = _fineTuneDyeSlot == def.Slot;
-                float bw = MathF.Max(36f, ImGui.GetContentRegionAvail().X);
-                using (UiTheme.PushPillButton(selected ? ButtonKind.ChipActive : ButtonKind.Chip))
-                {
-                    if (ImGui.Button(def.Label + "##ftDyeSlot_" + (int)def.Slot, new Vector2(bw, 28f)))
-                    {
-                        if (_fineTuneDyeSlot != def.Slot)
-                        {
-                            _fineTuneDyeSlot = def.Slot;
-                            _fineTuneDyeLoaded = false;
-                            _fineTuneLoadedDyeSlot = null;
-                        }
-                    }
-                }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("选择要染色的部位：" + FineTuneSlotFullLabel(def.Slot));
-            }
-            ImGui.EndTable();
-        }
-        EnsureFineTuneDyeLoaded(available);
-
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled("染剂槽");
-        ImGui.SameLine();
-        using (UiTheme.PushPillButton(_fineTuneDyeChannel == 0 ? ButtonKind.ChipActive : ButtonKind.Chip))
-        {
-            if (ImGui.Button("槽 1##ftDyeCh1", new Vector2(62f, 26f))) _fineTuneDyeChannel = 0;
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("切到槽 1：点击染剂只改当前部位的第一个染剂槽");
-        ImGui.SameLine();
-        using (UiTheme.PushPillButton(_fineTuneDyeChannel == 1 ? ButtonKind.ChipActive : ButtonKind.Chip))
-        {
-            if (ImGui.Button("槽 2##ftDyeCh2", new Vector2(62f, 26f))) _fineTuneDyeChannel = 1;
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("切到槽 2：点击染剂只改当前部位的第二个染剂槽（7.0 双通道）");
-        ImGui.SameLine();
-        using (UiTheme.PushButton(ButtonKind.Secondary))
-        {
-            if (ImGui.Button("清除当前槽染色##ftDyeClear", new Vector2(0f, 26f))) ClearFineTuneCurrentDyeSlot();
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("只把当前部位、当前槽的染剂清为 0（无染色），另一个槽保留不动");
-
-        ImGui.Dummy(new Vector2(1f, 3f));
-        var stains = _indexService.Stains;
-        string query = (_fineTuneStainSearch ?? string.Empty).Trim();
-        var filtered = new List<(byte Id, string Name, uint ColorRgba, byte Shade)>();
-        foreach (var s in stains)
-        {
-            if (query.Length > 0
-                && s.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
-                && s.Id.ToString().IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
-            filtered.Add(s);
-        }
-        ImGui.SetNextItemWidth(-1f);
-        string stainSearch = _fineTuneStainSearch ?? string.Empty;
-        ImGui.InputTextWithHint("##ftDyeSearch", "搜索染剂名称 / 编号（如 红 / 12）...", ref stainSearch, 64);
-        _fineTuneStainSearch = stainSearch ?? string.Empty;
-        byte activeStain = _fineTuneDyeChannel == 0 ? _fineTuneDyeStain1 : _fineTuneDyeStain2;
-        ImGui.TextDisabled("共 " + filtered.Count + " 种 · 当前「" + FineTuneSlotLabel(_fineTuneDyeSlot) + "」槽 " + (_fineTuneDyeChannel + 1) + "：" + FineTuneStainName(stains, activeStain) + " · 点色块立即染色");
-
-        if (filtered.Count == 0)
-        {
-            ImGui.Dummy(new Vector2(1f, 8f));
-            ImGui.PushTextWrapPos(0f);
-            ImGui.TextDisabled(stains.Count == 0 ? "未读取到 Lumina 染剂表（游戏数据尚未就绪）。" : "没有匹配「" + query + "」的染剂，换个关键词或编号试试。");
-            ImGui.PopTextWrapPos();
-            return;
-        }
-
-        float gridH = MathF.Max(110f, ImGui.GetContentRegionAvail().Y - 2f);
-        if (ImGui.BeginTable("##ftDyeGrid", 8, ImGuiTableFlags.ScrollY | ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.SizingStretchSame, new Vector2(0f, gridH)))
-        {
-            foreach (var stain in filtered)
-            {
-                ImGui.TableNextColumn();
-                ImGui.PushID((int)stain.Id);
-                float cw = MathF.Max(24f, ImGui.GetContentRegionAvail().X);
-                bool current = stain.Id == activeStain;
-                bool clicked = ImGui.InvisibleButton("##ftDyeCell", new Vector2(cw, 46f));
-                bool hovered = ImGui.IsItemHovered();
-                Vector2 p0 = ImGui.GetItemRectMin();
-                Vector2 p1 = new(p0.X + cw, p0.Y + 24f);
-                var dl = ImGui.GetWindowDrawList();
-                var col = FineTuneStainColor(stain.ColorRgba);
-                if (current) dl.AddRectFilled(p0 - new Vector2(2f, 2f), p1 + new Vector2(2f, 2f), UiTheme.U32(UiTheme.Primary), 6f);
-                dl.AddRectFilled(p0, p1, UiTheme.U32(hovered ? Vector4.Lerp(col, Vector4.One, 0.10f) : col), 5f);
-                dl.AddRect(p0 + new Vector2(0.5f, 0.5f), p1 - new Vector2(0.5f, 0.5f), UiTheme.U32(UiTheme.WithAlpha(current ? UiTheme.White : UiTheme.Border, hovered || current ? 0.9f : 0.55f)), 5f, ImDrawFlags.RoundCornersAll, current ? 1.5f : 1f);
-                string label = FitText(dl, stain.Name, cw);
-                dl.AddText(new Vector2(p0.X + 1f, p0.Y + 27f), UiTheme.U32(current ? UiTheme.Primary : (hovered ? UiTheme.Text : UiTheme.TextMuted)), label);
-                if (hovered)
-                {
-                    ImGui.SetTooltip(stain.Name + "（#" + stain.Id + "）\n点击立即染到「" + FineTuneSlotLabel(_fineTuneDyeSlot) + "」槽 " + (_fineTuneDyeChannel + 1));
-                }
-                ImGui.PopID();
-                if (clicked) ApplyFineTuneStain(stain.Id, stain.Name);
-            }
-            ImGui.EndTable();
-        }
-    }
-
-    // ---- Tab 3：7.0 眼镜（BonusItem）与发色 / 挑染 ----
-    private void ApplyFineTuneGlasses(ushort id, string name)
-    {
-        if (!_appearance.IsAvailable) { SetToast("Glamourer 未连接，无法切换眼镜。", true); return; }
-        bool ok = _appearance.TrySetGlasses(id);
-        if (ok)
-        {
-            _fineTuneGlassesId = id;
-            SetToast(id == 0 ? "已摘下眼镜" : "已戴上眼镜「" + name + "」（#" + id + "）");
-        }
-        else
-        {
-            SetToast("切换眼镜失败：请确认 Glamourer 已连接", true);
-        }
-    }
-
-    private void ApplyFineTuneHairColors()
-    {
-        if (!_appearance.IsAvailable) { SetToast("Glamourer 未连接，无法应用发色。", true); return; }
-        byte hair = (byte)Math.Clamp(_fineTuneHairColor, 0, 191);
-        byte highlight = (byte)Math.Clamp(_fineTuneHighlightColor, 0, 191);
-        bool ok = _appearance.TrySetHairColors(hair, _fineTuneHighlightEnabled, highlight);
-        if (ok)
-        {
-            SetToast("已应用发色：发色 #" + hair + " · 挑染" + (_fineTuneHighlightEnabled ? "开启（#" + highlight + "）" : "关闭"));
-        }
-        else
-        {
-            SetToast("应用发色失败：请确认 Glamourer 已连接", true);
-        }
-    }
-
-    private void DrawFineTuneGlassesAndHairTab(bool available)
-    {
-        if (available && !_fineTuneHairLoaded)
-        {
-            _fineTuneHairLoaded = true;
-            if (_appearance.TryGetGlasses(out var curGlasses)) _fineTuneGlassesId = curGlasses;
-            if (_appearance.TryGetHairColors(out var curHair, out var curHighlights, out var curHighlightColor))
-            {
-                _fineTuneHairColor = Math.Clamp((int)curHair, 0, 191);
-                _fineTuneHighlightEnabled = curHighlights;
-                _fineTuneHighlightColor = Math.Clamp((int)curHighlightColor, 0, 191);
-            }
-        }
-
-        ImGui.TextColored(UiTheme.Primary, "👓 7.0 眼镜（BonusItem）");
-        ImGui.SameLine();
-        ImGui.TextDisabled("· 点击立即生效");
-        ImGui.SetNextItemWidth(-1f);
-        string glassesSearch = _fineTuneGlassesSearch ?? string.Empty;
-        ImGui.InputTextWithHint("##ftGlassesSearch", "搜索眼镜名称 / 编号...", ref glassesSearch, 64);
-        _fineTuneGlassesSearch = glassesSearch ?? string.Empty;
-        var glasses = _indexService.Glasses;
-        string query = (_fineTuneGlassesSearch ?? string.Empty).Trim();
-        ImGui.BeginChild("##ftGlassesList", new Vector2(0f, 132f), false, ImGuiWindowFlags.None);
-        {
-            bool removeSelected = !_fineTuneGlassesId.HasValue || _fineTuneGlassesId.Value == 0;
-            if (ImGui.Selectable("摘下眼镜 (0)##ftGlasses_0", removeSelected, ImGuiSelectableFlags.None, new Vector2(ImGui.GetContentRegionAvail().X, 24f)))
-                ApplyFineTuneGlasses(0, "摘下眼镜");
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("摘下脸部配饰（Glamourer BonusItem Glasses = 0）");
-            int shown = 0;
-            foreach (var g in glasses)
-            {
-                if (query.Length > 0
-                    && g.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
-                    && g.Id.ToString().IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                shown++;
-                bool selected = _fineTuneGlassesId.HasValue && _fineTuneGlassesId.Value == g.Id;
-                if (ImGui.Selectable(g.Name + " (" + g.Id + ")##ftGlasses_" + g.Id, selected, ImGuiSelectableFlags.None, new Vector2(ImGui.GetContentRegionAvail().X, 24f)))
-                    ApplyFineTuneGlasses(g.Id, g.Name);
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("点击立即戴上「" + g.Name + "」（Glasses #" + g.Id + "）");
-            }
-            if (glasses.Count == 0) ImGui.TextDisabled("未读取到眼镜目录（游戏数据尚未就绪）。");
-            else if (shown == 0 && query.Length > 0) ImGui.TextDisabled("没有匹配「" + query + "」的眼镜。");
-        }
-        ImGui.EndChild();
-
-        ImGui.Dummy(new Vector2(1f, 2f));
-        ImGui.Separator();
-        ImGui.Dummy(new Vector2(1f, 2f));
-        ImGui.TextColored(UiTheme.Primary, "💇 发色 / 挑染");
-        ImGui.SameLine();
-        ImGui.TextDisabled("· 索引 0~191");
-        bool hl = _fineTuneHighlightEnabled;
-        if (ImGui.Checkbox("启用挑染##ftHighlightEnabled", ref hl))
-        {
-            _fineTuneHighlightEnabled = hl;
-            ApplyFineTuneHairColors();
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("开启 / 关闭挑染：勾选变化时立即应用（同时带上当前发色与挑染色索引）");
-        int hair = Math.Clamp(_fineTuneHairColor, 0, 191);
-        ImGui.SetNextItemWidth(MathF.Max(120f, ImGui.GetContentRegionAvail().X - 96f));
-        if (ImGui.SliderInt("发色##ftHairColor", ref hair, 0, 191, "%d"))
-            _fineTuneHairColor = Math.Clamp(hair, 0, 191);
-        bool hairReleased = ImGui.IsItemDeactivatedAfterEdit();
-        int highlightColor = Math.Clamp(_fineTuneHighlightColor, 0, 191);
-        ImGui.SetNextItemWidth(MathF.Max(120f, ImGui.GetContentRegionAvail().X - 96f));
-        if (ImGui.SliderInt("挑染色##ftHighlightColor", ref highlightColor, 0, 191, "%d"))
-            _fineTuneHighlightColor = Math.Clamp(highlightColor, 0, 191);
-        bool highlightReleased = ImGui.IsItemDeactivatedAfterEdit();
-        if (hairReleased || highlightReleased) ApplyFineTuneHairColors();
-        ImGui.TextDisabled("拖动释放后即时生效，也可以点下面的按钮手动应用。");
-        using (UiTheme.PushButton(ButtonKind.Primary))
-        {
-            if (ImGui.Button("应用发色##ftApplyHair", new Vector2(0f, 30f))) ApplyFineTuneHairColors();
-        }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("立即调用 Glamourer 应用发色索引、挑染开关与挑染色索引（只改 Customize 里的发色相关字段）");
-    }
-
-    // ---- Tab 4：目标持久绑定 ----
-    private string ResolveBoundTargetsLabel(TargetAppearanceBinding b)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(b.BoundCardId))
-        {
-            var card = _config.CharacterCards.FirstOrDefault(c => c != null && string.Equals(c.Id, b.BoundCardId, StringComparison.OrdinalIgnoreCase));
-            parts.Add(card != null ? "角色卡「" + card.Name + "」" : "角色卡（已缺失）");
-        }
-        if (!string.IsNullOrWhiteSpace(b.BoundPresetId))
-        {
-            var preset = _config.Presets.FirstOrDefault(p => p != null && string.Equals(p.Id, b.BoundPresetId, StringComparison.OrdinalIgnoreCase));
-            parts.Add(preset != null ? "套装「" + preset.Name + "」" : "套装（已缺失）");
-        }
-        return parts.Count == 0 ? "未绑定套装或角色卡" : string.Join(" + ", parts);
-    }
-
-    private void DrawFineTuneBindingsTab()
-    {
-        var bindings = _config.TargetBindings != null ? _config.TargetBindings.Where(b => b != null).ToList() : new List<TargetAppearanceBinding>();
-        if (bindings.Count == 0)
-        {
-            ImGui.Dummy(new Vector2(1f, 24f));
-            ImGui.PushTextWrapPos(0f);
-            ImGui.TextColored(UiTheme.TextMuted, "还没有设置目标持久绑定。");
-            ImGui.Dummy(new Vector2(1f, 4f));
-            ImGui.TextWrapped("在「我的搭配」或「角色卡」卡片上右键即可绑定当前选中的他人或宠物。");
-            ImGui.PopTextWrapPos();
-            return;
-        }
-
-        ImGui.TextDisabled("共 " + bindings.Count + " 条持久绑定 · 目标进入视野会自动应用一次");
-        ImGui.Dummy(new Vector2(1f, 2f));
-        float listH = MathF.Max(120f, ImGui.GetContentRegionAvail().Y - 2f);
-        ImGui.BeginChild("##ftBindingList", new Vector2(0f, listH), false, ImGuiWindowFlags.None);
-        for (int i = 0; i < bindings.Count; i++)
-        {
-            var b = bindings[i];
-            ImGui.PushID(i);
-            string name = string.IsNullOrWhiteSpace(b.TargetName) ? "（未命名目标）" : b.TargetName.Trim();
-            var dl = ImGui.GetWindowDrawList();
-            ImGui.TextColored(b.Enabled ? UiTheme.Text : UiTheme.TextMuted, FitText(dl, "🎯 " + name, 210f));
-            ImGui.SameLine();
-            ImGui.TextDisabled("· " + TargetKindLabel(b.TargetKind));
-            if (!b.Enabled)
-            {
-                ImGui.SameLine();
-                ImGui.TextColored(UiTheme.WithAlpha(UiTheme.Amber, 0.95f), "· 已停用");
-            }
-            ImGui.TextDisabled("绑定：" + FitText(dl, ResolveBoundTargetsLabel(b), 318f));
-            bool enabled = b.Enabled;
-            if (ImGui.Checkbox("启用##ftBindEnable", ref enabled))
-            {
-                bool ok = _wardrobe.ToggleTargetBinding(b.Id, enabled);
-                if (ok) SetToast((enabled ? "已启用" : "已停用") + "目标「" + name + "」的持久绑定" + (enabled ? "：目标在视野内会自动应用" : "：不再自动应用"));
-                else SetToast("切换持久绑定状态失败：找不到这条绑定", true);
-            }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(b.Enabled ? "当前已启用：取消勾选后停用（目标进入视野不再自动应用）" : "当前已停用：勾选后重新启用（目标在视野内会再次自动生效）");
-            ImGui.SameLine();
-            using (UiTheme.PushPillButton(ButtonKind.Secondary))
-            {
-                if (ImGui.Button("立即生效##ftBindApply", new Vector2(88f, 26f)))
-                {
-                    bool ok = _wardrobe.ReapplyTargetBindingNow(b, out var fb);
-                    SetToast(string.IsNullOrWhiteSpace(fb) ? (ok ? "已对「" + name + "」立即应用持久绑定" : "立即应用失败") : fb, !ok);
-                }
-            }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("立即对当前视野内名字匹配的目标应用一次绑定（先角色卡 Customize，再套装外观）");
-            ImGui.SameLine();
-            using (UiTheme.PushButton(ButtonKind.Danger))
-            {
-                if (ImGui.Button("删除##ftBindDelete", new Vector2(60f, 26f)))
-                {
-                    if (_wardrobe.RemoveTargetBinding(b.Id)) SetToast("已删除目标「" + name + "」的持久绑定（已应用的外观不会回滚）");
-                    else SetToast("删除持久绑定失败：找不到这条绑定", true);
-                }
-            }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("只删除这条持久绑定；已经应用到目标身上的外观不会回滚");
-            ImGui.Dummy(new Vector2(1f, 4f));
-            ImGui.Separator();
-            ImGui.Dummy(new Vector2(1f, 4f));
-            ImGui.PopID();
-        }
-        ImGui.EndChild();
-    }
-
-    // ===================== 导入 Glamourer 设计 =====================
-    private static string ImportDesignDisplayName(Guid id, string? name)
-    {
-        var trimmed = (name ?? string.Empty).Trim();
-        return trimmed.Length > 0 ? trimmed : "未命名设计 " + id.ToString("N")[..8];
-    }
-
-    private void LoadImportGlamourerDesigns()
-    {
-        try
-        {
-            var designs = _appearance.GetGlamourerDesigns();
-            _importDesigns = designs != null ? designs.ToList() : new List<(Guid Id, string Name)>();
-        }
-        catch
-        {
-            _importDesigns = new List<(Guid Id, string Name)>();
-        }
-    }
-
-    private bool PresetNameExists(string? name)
-    {
-        var key = (name ?? string.Empty).Trim();
-        if (key.Length == 0) return false;
-        return _config.Presets != null && _config.Presets.Any(p => p != null && string.Equals((p.Name ?? string.Empty).Trim(), key, StringComparison.OrdinalIgnoreCase));
-    }
-
-    // 读取设计快照并新建同名套装；已存在同名套装或读取失败返回 false。
-    private bool TryImportGlamourerDesign(Guid designId, string displayName)
-    {
-        if (PresetNameExists(displayName) || !_appearance.IsAvailable) return false;
-        var b64 = _appearance.GetGlamourerDesignBase64(designId);
-        if (string.IsNullOrWhiteSpace(b64)) return false;
-        var preset = new ModPreset
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Name = displayName,
-            GlamourerStateBase64 = b64,
-            CreatedAtUtc = DateTime.UtcNow,
-        };
-        _presetService.PopulateEnabledModsFromGlamourerDesign(preset);
-        _config.Presets.Add(preset);
-        _saveConfig();
-        return true;
-    }
-
-    private void ImportAllFilteredGlamourerDesigns(List<(Guid Id, string Name)> filtered)
-    {
-        if (!_appearance.IsAvailable) { SetToast("批量导入失败：Glamourer 未连接", true); return; }
-        int imported = 0, skipped = 0, failed = 0;
-        var failedNames = new List<string>();
-        foreach (var d in filtered)
-        {
-            if (PresetNameExists(d.Name)) { skipped++; continue; }
-            if (TryImportGlamourerDesign(d.Id, d.Name)) imported++;
-            else if (PresetNameExists(d.Name)) skipped++;
-            else { failed++; failedNames.Add(d.Name); }
-        }
-        if (imported == 0 && failed == 0)
-        {
-            SetToast(skipped > 0 ? "当前筛选的 " + skipped + " 个设计都已存在同名套装，没有新增" : "当前筛选下没有可导入的设计");
-        }
-        else if (failed == 0)
-        {
-            SetToast("已批量导入 " + imported + " 个 Glamourer 设计" + (skipped > 0 ? "（跳过 " + skipped + " 个同名）" : string.Empty));
-        }
-        else
-        {
-            string detail = failedNames.Count > 0 ? "（失败：" + string.Join("、", failedNames.Take(3)) + (failedNames.Count > 3 ? " 等" : string.Empty) + "）" : string.Empty;
-            SetToast("批量导入完成：新增 " + imported + " 个，跳过同名 " + skipped + " 个，失败 " + failed + " 个" + detail, imported == 0);
-        }
-    }
-
-    private void DrawImportGlamourerPopup()
-    {
-        PushWardrobePopupStyle(16f, 14f);
-        SetNextWardrobePopupSizeCentered(470f, 500f);
-        bool open = true;
-        var flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoResize;
-        if (ImGui.BeginPopupModal(ImportGlamourerPopupTitle, ref open, flags))
-        {
-            bool available = _appearance.IsAvailable;
-            if (ImGui.BeginTable("##impHeader", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
-            {
-                ImGui.TableSetupColumn("##impHeaderTitle", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("##impHeaderClose", ImGuiTableColumnFlags.WidthFixed, 30f);
-                ImGui.TableNextColumn();
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextColored(UiTheme.Primary, "导入 Glamourer 设计");
-                ImGui.SameLine();
-                ImGui.TextDisabled("· 转为「我的搭配」");
-                ImGui.TableNextColumn();
-                if (ImGui.Button("✕##ImportGlamourerClose", new Vector2(28f, 24f))) ImGui.CloseCurrentPopup();
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip("关闭导入弹窗");
-                ImGui.EndTable();
-            }
-            ImGui.PushTextWrapPos(0f);
-            ImGui.TextColored(UiTheme.TextMuted, "从本机 Glamourer 读取全部设计，导入后成为普通套装（可穿到自己身上、应用到目标或设为持久绑定）。已导入同名套装的设计会标记并跳过。");
-            ImGui.PopTextWrapPos();
-            ImGui.Dummy(new Vector2(1f, 2f));
-
-            float availW = ImGui.GetContentRegionAvail().X;
-            ImGui.SetNextItemWidth(MathF.Max(120f, availW - 76f));
-            string importDesignSearch = _importDesignSearch ?? string.Empty;
-            ImGui.InputTextWithHint("##impSearch", "搜索设计名称 / ID...", ref importDesignSearch, 64);
-            _importDesignSearch = importDesignSearch ?? string.Empty;
-            ImGui.SameLine();
-            using (UiTheme.PushPillButton(ButtonKind.Secondary))
-            {
-                if (ImGui.Button("刷新##impRefresh", new Vector2(68f, 26f))) LoadImportGlamourerDesigns();
-            }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("重新从 Glamourer 读取本机设计列表（在 Glamourer 里刚保存的设计需要刷新才会出现）");
-
-            string query = (_importDesignSearch ?? string.Empty).Trim();
-            var filtered = new List<(Guid Id, string Name)>();
-            int importedTotal = 0;
-            foreach (var d in _importDesigns)
-            {
-                string displayName = ImportDesignDisplayName(d.Id, d.Name);
-                if (PresetNameExists(displayName)) importedTotal++;
-                if (query.Length > 0
-                    && displayName.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
-                    && d.Id.ToString("N").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
-                    && d.Id.ToString("D").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                filtered.Add((d.Id, displayName));
-            }
-            if (!available)
-            {
-                ImGui.PushTextWrapPos(0f);
-                ImGui.TextColored(UiTheme.WithAlpha(UiTheme.Amber, 0.95f), _importDesigns.Count > 0
-                    ? "Glamourer 当前未连接：列表来自上次读取，暂时无法导入；连接后点「刷新」重试。"
-                    : "Glamourer 当前未连接：连上 Glamourer 后点「刷新」读取本机设计。");
-                ImGui.PopTextWrapPos();
-            }
-            else
-            {
-                ImGui.TextDisabled("共 " + _importDesigns.Count + " 个设计 · 已导入同名 " + importedTotal + " 个 · 当前筛选 " + filtered.Count + " 个");
-            }
-            ImGui.Dummy(new Vector2(1f, 2f));
-
-            int pending = filtered.Count(d => !PresetNameExists(d.Name));
-            float listH = MathF.Max(140f, ImGui.GetContentRegionAvail().Y - 44f);
-            if (ImGui.BeginTable("##impList", 2, ImGuiTableFlags.ScrollY | ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.RowBg, new Vector2(0f, listH)))
-            {
-                ImGui.TableSetupColumn("设计", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 86f);
-                if (filtered.Count == 0)
-                {
-                    ImGui.TableNextRow();
-                    ImGui.TableNextColumn();
-                    ImGui.AlignTextToFramePadding();
-                    ImGui.PushTextWrapPos(0f);
-                    ImGui.TextDisabled(_importDesigns.Count == 0
-                        ? (available ? "没有读取到本机 Glamourer 设计，可点「刷新」重试。" : "尚未读取设计，连接 Glamourer 后点「刷新」。")
-                        : "没有匹配搜索条件的设计。");
-                    ImGui.PopTextWrapPos();
-                }
-                for (int i = 0; i < filtered.Count; i++)
-                {
-                    var d = filtered[i];
-                    bool exists = PresetNameExists(d.Name);
-                    ImGui.TableNextRow();
-                    ImGui.PushID(i);
-                    ImGui.TableNextColumn();
-                    ImGui.AlignTextToFramePadding();
-                    ImGui.TextColored(exists ? UiTheme.TextMuted : UiTheme.Text, FitText(ImGui.GetWindowDrawList(), d.Name, MathF.Max(120f, ImGui.GetContentRegionAvail().X - 12f)));
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip(d.Name + "\n设计 ID：" + d.Id.ToString("D") + (exists ? "\n已有同名套装：已标记，避免重复导入" : "\n尚未导入"));
-                    ImGui.TableNextColumn();
-                    if (exists)
-                    {
-                        ImGui.AlignTextToFramePadding();
-                        ImGui.TextColored(UiTheme.WithAlpha(UiTheme.Emerald, 0.80f), "✓ 已导入");
-                        if (ImGui.IsItemHovered()) ImGui.SetTooltip("已存在同名套装「" + d.Name + "」，不会重复导入。\n如需重新导入，请先在「我的搭配」里重命名或删除旧套装。");
-                    }
-                    else
-                    {
-                        float bw = MathF.Max(56f, ImGui.GetContentRegionAvail().X);
-                        using (UiTheme.PushPillButton(ButtonKind.Primary))
-                        {
-                            ImGui.BeginDisabled(!available);
-                            if (ImGui.Button("导入##impImportOne", new Vector2(bw, 26f)))
-                            {
-                                if (TryImportGlamourerDesign(d.Id, d.Name))
-                                    SetToast("已把 Glamourer 设计「" + d.Name + "」导入为套装，可在「我的搭配」中使用");
-                                else if (PresetNameExists(d.Name))
-                                    SetToast("已存在同名套装「" + d.Name + "」，已跳过以免重复导入");
-                                else if (!_appearance.IsAvailable)
-                                    SetToast("导入失败：Glamourer 未连接", true);
-                                else
-                                    SetToast("导入失败：未能读取设计「" + d.Name + "」的数据（设计可能为空或已被删除）", true);
-                            }
-                            ImGui.EndDisabled();
-                        }
-                        if (ImGui.IsItemHovered()) ImGui.SetTooltip(available ? "读取该设计的 Base64 并新建一个同名套装（不会自动穿到身上）" : "Glamourer 未连接，暂时无法导入");
-                    }
-                    ImGui.PopID();
-                }
-                ImGui.EndTable();
-            }
-
-            using (UiTheme.PushButton(ButtonKind.Primary))
-            {
-                ImGui.BeginDisabled(!available || pending == 0);
-                if (ImGui.Button("导入当前筛选全部（" + pending + " 个待导入）##impImportAll", new Vector2(MathF.Max(160f, ImGui.GetContentRegionAvail().X), 32f)))
-                    ImportAllFilteredGlamourerDesigns(filtered);
-                ImGui.EndDisabled();
-            }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(pending == 0 ? "当前筛选下没有待导入的设计（没有匹配项或全部已导入同名套装）" : "按当前搜索条件批量导入全部未导入的设计；已有同名套装的会自动跳过，不会覆盖。");
-            ImGui.EndPopup();
-        }
-        PopWardrobePopupStyle();
-    }
 }

@@ -19,6 +19,13 @@ public sealed partial class MainWindow
     private string _ctxCardId = string.Empty;
     private string _wardrobeSelectedPresetId = string.Empty;
 
+    // 搭配/角色卡帧缓存（避免每帧重新过滤与排序分配 List）
+    private string _presetGalleryCacheKey = string.Empty;
+    private List<ModPreset> _presetGalleryCache = new();
+    private string _cardGalleryCacheKey = string.Empty;
+    private List<CharacterCard> _cardGalleryCache = new();
+    private int _cardGalleryTotalCount;
+
     private static string PresetPreviewKey(string presetId) => "preset_" + presetId;
     private static string CardCoverKey(string cardId) => "occard_" + cardId;
 
@@ -128,11 +135,23 @@ public sealed partial class MainWindow
         }
     }
 
-    private void DrawPresetGallery()
+    private List<ModPreset> GetFilteredSortedPresets()
     {
+        string key = $"{_indexService.DataRevision}|{_wardrobeSearch}|{_config.WardrobeSortMode}|{_wardrobeRandomPick}|{_config.Presets.Count}|{_config.PinnedPresetIds?.Count ?? 0}";
+        if (string.Equals(_presetGalleryCacheKey, key, StringComparison.Ordinal))
+            return _presetGalleryCache;
+
         var items = _config.Presets.Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id) && PresetMatchesSearch(p)).ToList();
         items = SortPresetsForWardrobe(items);
         ApplyRandomFirst(items, p => p.Id, p => IsPresetPinned(p));
+        _presetGalleryCache = items;
+        _presetGalleryCacheKey = key;
+        return items;
+    }
+
+    private void DrawPresetGallery()
+    {
+        var items = GetFilteredSortedPresets();
 
         // 「导入 Glamourer」紧凑入口：放在分类顶部操作行，空列表时也保留（方便首次导入、或搜索不到时直接导入）。
         using (UiTheme.PushPillButton(ButtonKind.Chip))
@@ -163,72 +182,91 @@ public sealed partial class MainWindow
 
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.BeginChild("##PresetGallery", new Vector2(availW, MathF.Max(60f, availH)), false, ImGuiWindowFlags.None);
-        Vector2 origin = ImGui.GetCursorScreenPos();
-        origin.X += 4f; origin.Y += 4f;
-        string? activeId = _presetService.ActivePresetId;
-
-        for (int idx = 0; idx < items.Count; idx++)
+        try
         {
-            var p = items[idx];
-            int r = idx / cols, c = idx % cols;
-            Vector2 pos = new(origin.X + c * (cardW + gap), origin.Y + r * (cardH + gap));
-            string key = PresetPreviewKey(p.Id);
-            bool wearing = string.Equals(activeId, p.Id, StringComparison.OrdinalIgnoreCase);
-            bool isRandomPick = _wardrobeRandomPick.Length > 0 && string.Equals(_wardrobeRandomPick, p.Id, StringComparison.OrdinalIgnoreCase);
-            var images = GetPresetImages(p);
-            string bindingTip = BuildPresetBindingTooltip(p);
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            origin.X += 4f; origin.Y += 4f;
+            string? activeId = _presetService.ActivePresetId;
+            int total = items.Count;
+            int rows = (total + cols - 1) / cols;
+            float rowPitch = cardH + gap;
+            float scrollY = ImGui.GetScrollY();
+            int firstRow = Math.Max(0, (int)MathF.Floor(scrollY / rowPitch) - 1);
+            int lastRow = Math.Min(rows - 1, (int)MathF.Ceiling((scrollY + availH) / rowPitch) + 1);
+            int startIdx = firstRow * cols;
+            int endIdx = Math.Min(total - 1, (lastRow + 1) * cols - 1);
 
-            var spec = new PosterSpec
+            for (int idx = startIdx; idx <= endIdx; idx++)
             {
-                IdKey = "preset_" + p.Id + "_" + idx,
-                PreviewKey = key,
-                Title = p.Name,
-                Subtitle = string.IsNullOrWhiteSpace(p.Note) ? p.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd") + " 保存" + (p.IncludeWeapon ? " · 含武器" : string.Empty) : p.Note,
-                Images = images,
-                ImageIndex = _cardImageIndex.TryGetValue(key, out var ii) ? ii : 0,
-                Selected = wearing || _wardrobeSelectedPresetId == p.Id,
-                Glow = wearing || isRandomPick,
-                Favorite = p.IsFavorite,
-                Focus = CardFocus.Top,
-                IdScope = "preset",
-                PlaceholderGlyph = "套",
-                Tip = "套装「" + p.Name + "」" + (string.IsNullOrWhiteSpace(p.Note) ? string.Empty : "\n" + p.Note) + "\n" + bindingTip + "\n单击一键换装 · 右键更多操作",
-            };
-            if (IsPresetPinned(p)) spec.Badges.Add(("置顶", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Amber));
-            if (wearing) spec.Badges.Add(("正在穿", UiTheme.Primary, UiTheme.OnAccent));
-            if (isRandomPick) spec.Badges.Add(("🎲 随机", UiTheme.Cyan, new Vector4(0.04f, 0.1f, 0.13f, 1f)));
-            if (p.IsFavorite) spec.Badges.Add(("★", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Primary));
-            AddPresetBindingBadges(spec, p);
-            spec.Hover.Add(new HoverIcon("★", p.IsFavorite ? "取消收藏" : "收藏"));
-            spec.Hover.Add(new HoverIcon("📷", "重拍封面（换装后自动抓拍全身全身封面）"));
-            spec.Hover.Add(new HoverIcon("🗑", "删除这套搭配（不会删除 Mod 文件）"));
+                var p = items[idx];
+                int r = idx / cols, c = idx % cols;
+                Vector2 pos = new(origin.X + c * (cardW + gap), origin.Y + r * rowPitch);
+                string key = PresetPreviewKey(p.Id);
+                bool wearing = string.Equals(activeId, p.Id, StringComparison.OrdinalIgnoreCase);
+                bool isRandomPick = _wardrobeRandomPick.Length > 0 && string.Equals(_wardrobeRandomPick, p.Id, StringComparison.OrdinalIgnoreCase);
+                var images = GetPresetImages(p);
+                string bindingTip = BuildPresetBindingTooltip(p);
 
-            var hit = DrawPosterCard(spec, pos, cardW, cardH);
+                var spec = new PosterSpec
+                {
+                    IdKey = "preset_" + p.Id + "_" + idx,
+                    PreviewKey = key,
+                    Title = p.Name,
+                    Subtitle = string.IsNullOrWhiteSpace(p.Note) ? p.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd") + " 保存" + (p.IncludeWeapon ? " · 含武器" : string.Empty) : p.Note,
+                    Images = images,
+                    ImageIndex = _cardImageIndex.TryGetValue(key, out var ii) ? ii : 0,
+                    Selected = wearing || _wardrobeSelectedPresetId == p.Id,
+                    Glow = wearing || isRandomPick,
+                    Favorite = p.IsFavorite,
+                    Focus = CardFocus.Top,
+                    IdScope = "preset",
+                    PlaceholderGlyph = "套",
+                    Tip = "套装「" + p.Name + "」" + (string.IsNullOrWhiteSpace(p.Note) ? string.Empty : "\n" + p.Note) + "\n" + bindingTip + "\n单击一键换装 · 右键更多操作",
+                };
+                if (IsPresetPinned(p)) spec.Badges.Add(("置顶", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Amber));
+                if (wearing) spec.Badges.Add(("正在穿", UiTheme.Primary, UiTheme.OnAccent));
+                if (isRandomPick) spec.Badges.Add(("🎲 随机", UiTheme.Cyan, new Vector4(0.04f, 0.1f, 0.13f, 1f)));
+                if (p.IsFavorite) spec.Badges.Add(("★", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Primary));
+                AddPresetBindingBadges(spec, p);
+                spec.Hover.Add(new HoverIcon("★", p.IsFavorite ? "取消收藏" : "收藏"));
+                spec.Hover.Add(new HoverIcon("📷", "重拍封面（换装后自动抓拍全身封面）"));
+                spec.Hover.Add(new HoverIcon("🗑", "删除这套搭配（不会删除 Mod 文件）"));
 
-            if (hit.HasFlag(PosterHit.Clicked)) ApplyPresetToSelf(p);
-            if (hit.HasFlag(PosterHit.RightClicked))
-            {
-                _ctxPresetId = p.Id;
-                ImGui.OpenPopup("PresetContextPopup##Wardrobe");
+                var hit = DrawPosterCard(spec, pos, cardW, cardH);
+
+                if (hit.HasFlag(PosterHit.Clicked)) ApplyPresetToSelf(p);
+                if (hit.HasFlag(PosterHit.RightClicked))
+                {
+                    _ctxPresetId = p.Id;
+                    ImGui.OpenPopup("PresetContextPopup##Wardrobe");
+                }
+                if (hit.HasFlag(PosterHit.Favorite)) TogglePresetFavoriteWithToast(p);
+                if (hit.HasFlag(PosterHit.Photo)) RephotoPresetWithToast(p);
+                if (hit.HasFlag(PosterHit.Delete)) RequestDeletePreset(p);
+                HandlePosterCommon(hit, key, p.Name, p.CoverImagePath, Array.Empty<HoverIcon>(), "我的搭配");
             }
-            if (hit.HasFlag(PosterHit.Favorite)) TogglePresetFavoriteWithToast(p);
-            if (hit.HasFlag(PosterHit.Photo)) RephotoPresetWithToast(p);
-            if (hit.HasFlag(PosterHit.Delete)) RequestDeletePreset(p);
-            HandlePosterCommon(hit, key, p.Name, p.CoverImagePath, Array.Empty<HoverIcon>(), "我的搭配");
-        }
 
-        if (ImGui.BeginPopup("PresetContextPopup##Wardrobe"))
-        {
-            var ctxPreset = _config.Presets.FirstOrDefault(x => x != null && string.Equals(x.Id, _ctxPresetId, StringComparison.OrdinalIgnoreCase));
-            if (ctxPreset != null) DrawPresetContextMenu(ctxPreset);
-            else ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
+            if (ImGui.BeginPopup("PresetContextPopup##Wardrobe"))
+            {
+                try
+                {
+                    var ctxPreset = _config.Presets.FirstOrDefault(x => x != null && string.Equals(x.Id, _ctxPresetId, StringComparison.OrdinalIgnoreCase));
+                    if (ctxPreset != null) DrawPresetContextMenu(ctxPreset);
+                    else ImGui.CloseCurrentPopup();
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
+            }
+            ImGui.SetCursorScreenPos(origin);
+            ImGui.Dummy(new Vector2(1f, rows * rowPitch + 6f));
         }
-        int rows = (items.Count + cols - 1) / cols;
-        ImGui.SetCursorScreenPos(origin);
-        ImGui.Dummy(new Vector2(1f, rows * (cardH + gap) + 6f));
-        ImGui.EndChild();
-        ImGui.PopStyleVar();
+        finally
+        {
+            ImGui.EndChild();
+            ImGui.PopStyleVar();
+        }
     }
 
     private void ApplyPresetToSelf(ModPreset p)
@@ -420,11 +458,28 @@ public sealed partial class MainWindow
         return list;
     }
 
-    private void DrawCharacterCardGallery()
+    private List<CharacterCard> GetFilteredCharacterCards(out int totalCount)
     {
+        string key = $"{_indexService.DataRevision}|{_wardrobeSearch}|{_wardrobeRandomPick}|{_config.CharacterCards.Count}";
+        if (string.Equals(_cardGalleryCacheKey, key, StringComparison.Ordinal))
+        {
+            totalCount = _cardGalleryTotalCount;
+            return _cardGalleryCache;
+        }
+
         var all = _config.CharacterCards.Where(c => c != null && !string.IsNullOrWhiteSpace(c.Id)).ToList();
         var items = all.Where(CharacterCardMatchesSearch).ToList();
         ApplyRandomFirst(items, c => c.Id);
+        _cardGalleryTotalCount = all.Count;
+        _cardGalleryCache = items;
+        _cardGalleryCacheKey = key;
+        totalCount = all.Count;
+        return items;
+    }
+
+    private void DrawCharacterCardGallery()
+    {
+        var items = GetFilteredCharacterCards(out int allCount);
 
         // 顶部主按钮：+ 保存当前角色卡
         using (UiTheme.PushButton(ButtonKind.Primary))
@@ -434,12 +489,12 @@ public sealed partial class MainWindow
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("把当前角色的种族 / 捏脸 / 全部颜色保存为 OC 角色卡；\n可选同时保存当前发型，并自动抓拍封面。");
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled("共 " + all.Count + " 张角色卡 · 单击一秒变身（只换种族/捏脸/颜色，不动衣服和武器）");
+        ImGui.TextDisabled("共 " + allCount + " 张角色卡 · 单击一秒变身（只换种族/捏脸/颜色，不动衣服和武器）");
 
         if (items.Count == 0)
         {
             ImGui.Dummy(new Vector2(1f, 18f));
-            ImGui.TextColored(UiTheme.TextMuted, all.Count == 0 ? "还没有保存过角色卡。" : "没有匹配搜索条件的角色卡。");
+            ImGui.TextColored(UiTheme.TextMuted, allCount == 0 ? "还没有保存过角色卡。" : "没有匹配搜索条件的角色卡。");
             ImGui.TextDisabled("· 点上方「＋ 保存当前角色卡」：起个 OC 名称、写点备注，可选同时保存当前发型；");
             ImGui.TextDisabled("· 之后点角色卡就能一秒变身，发型页的「★ 当前种族」胶囊也会自动跟着联动高亮。");
             return;
@@ -452,77 +507,96 @@ public sealed partial class MainWindow
 
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.BeginChild("##CharacterCardGallery", new Vector2(availW, availH), false, ImGuiWindowFlags.None);
-        Vector2 origin = ImGui.GetCursorScreenPos();
-        origin.X += 4f; origin.Y += 4f;
-        string? cardActiveId = _config.ActiveCharacterCardId;
-
-        for (int idx = 0; idx < items.Count; idx++)
+        try
         {
-            var card = items[idx];
-            int r = idx / cols, c = idx % cols;
-            Vector2 pos = new(origin.X + c * (cardW + gap), origin.Y + r * (cardH + gap));
-            string key = CardCoverKey(card.Id);
-            bool isRandomPick = _wardrobeRandomPick.Length > 0 && string.Equals(_wardrobeRandomPick, card.Id, StringComparison.OrdinalIgnoreCase);
-            bool active = string.Equals(cardActiveId, card.Id, StringComparison.OrdinalIgnoreCase) || string.Equals(_wardrobeSelectedCardId, card.Id, StringComparison.OrdinalIgnoreCase);
-            var images = GetCardImages(card);
-            string raceName = string.IsNullOrWhiteSpace(card.RaceDisplayName) ? RaceCatalog.GetRaceDisplayName(card.RaceCode) : card.RaceDisplayName;
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            origin.X += 4f; origin.Y += 4f;
+            string? cardActiveId = _config.ActiveCharacterCardId;
+            int total = items.Count;
+            int rows = (total + cols - 1) / cols;
+            float rowPitch = cardH + gap;
+            float scrollY = ImGui.GetScrollY();
+            int firstRow = Math.Max(0, (int)MathF.Floor(scrollY / rowPitch) - 1);
+            int lastRow = Math.Min(rows - 1, (int)MathF.Ceiling((scrollY + availH) / rowPitch) + 1);
+            int startIdx = firstRow * cols;
+            int endIdx = Math.Min(total - 1, (lastRow + 1) * cols - 1);
 
-            var spec = new PosterSpec
+            for (int idx = startIdx; idx <= endIdx; idx++)
             {
-                IdKey = "card_" + card.Id + "_" + idx,
-                PreviewKey = key,
-                Title = card.Name,
-                Subtitle = string.IsNullOrWhiteSpace(card.Note) ? raceName + (card.IncludeHair ? " · 含发型" : " · 保留发型") : card.Note,
-                Images = images,
-                ImageIndex = _cardImageIndex.TryGetValue(key, out var ii) ? ii : 0,
-                Selected = active,
-                Glow = active || isRandomPick,
-                Favorite = card.IsFavorite,
-                Focus = CardFocus.Top,
-                IdScope = "card",
-                PlaceholderGlyph = "OC",
-                Tip = "OC 角色卡「" + card.Name + "」\n种族：" + raceName + " · " + (card.IncludeHair ? "包含发型" : "不包含发型") + (string.IsNullOrWhiteSpace(card.CustomizePlusProfileId) ? string.Empty : "\nCustomize+ 身材：" + (string.IsNullOrWhiteSpace(card.CustomizePlusProfileName) ? card.CustomizePlusProfileId : card.CustomizePlusProfileName)) + (string.IsNullOrWhiteSpace(card.Note) ? string.Empty : "\n" + card.Note) + "\n单击一秒变身 · 右键更多操作",
-            };
-            spec.Badges.Add((raceName, UiTheme.WithAlpha(UiTheme.Primary, 0.92f), UiTheme.OnAccent));
-            if (card.IncludeHair) spec.Badges.Add(("含发型", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Text));
-            if (!string.IsNullOrWhiteSpace(card.CustomizePlusProfileId)) spec.Badges.Add(("C+ 身材", UiTheme.Cyan, new Vector4(0.04f, 0.1f, 0.13f, 1f)));
-            if (isRandomPick) spec.Badges.Add(("🎲 随机", UiTheme.Cyan, new Vector4(0.04f, 0.1f, 0.13f, 1f)));
-            if (card.IsFavorite) spec.Badges.Add(("★", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Primary));
-            spec.Hover.Add(new HoverIcon("★", card.IsFavorite ? "取消收藏" : "收藏这张角色卡"));
-            spec.Hover.Add(new HoverIcon("📷", "重拍封面（抓拍当前画面）"));
-            spec.Hover.Add(new HoverIcon("🗑", "删除这张角色卡（不改动角色当前外观）"));
+                var card = items[idx];
+                int r = idx / cols, c = idx % cols;
+                Vector2 pos = new(origin.X + c * (cardW + gap), origin.Y + r * rowPitch);
+                string key = CardCoverKey(card.Id);
+                bool isRandomPick = _wardrobeRandomPick.Length > 0 && string.Equals(_wardrobeRandomPick, card.Id, StringComparison.OrdinalIgnoreCase);
+                bool active = string.Equals(cardActiveId, card.Id, StringComparison.OrdinalIgnoreCase) || string.Equals(_wardrobeSelectedCardId, card.Id, StringComparison.OrdinalIgnoreCase);
+                var images = GetCardImages(card);
+                string raceName = string.IsNullOrWhiteSpace(card.RaceDisplayName) ? RaceCatalog.GetRaceDisplayName(card.RaceCode) : card.RaceDisplayName;
 
-            var hit = DrawPosterCard(spec, pos, cardW, cardH);
+                var spec = new PosterSpec
+                {
+                    IdKey = "card_" + card.Id + "_" + idx,
+                    PreviewKey = key,
+                    Title = card.Name,
+                    Subtitle = string.IsNullOrWhiteSpace(card.Note) ? raceName + (card.IncludeHair ? " · 含发型" : " · 保留发型") : card.Note,
+                    Images = images,
+                    ImageIndex = _cardImageIndex.TryGetValue(key, out var ii) ? ii : 0,
+                    Selected = active,
+                    Glow = active || isRandomPick,
+                    Favorite = card.IsFavorite,
+                    Focus = CardFocus.Top,
+                    IdScope = "card",
+                    PlaceholderGlyph = "OC",
+                    Tip = "OC 角色卡「" + card.Name + "」\n种族：" + raceName + " · " + (card.IncludeHair ? "包含发型" : "不包含发型") + (string.IsNullOrWhiteSpace(card.CustomizePlusProfileId) ? string.Empty : "\nCustomize+ 身材：" + (string.IsNullOrWhiteSpace(card.CustomizePlusProfileName) ? card.CustomizePlusProfileId : card.CustomizePlusProfileName)) + (string.IsNullOrWhiteSpace(card.Note) ? string.Empty : "\n" + card.Note) + "\n单击一秒变身 · 右键更多操作",
+                };
+                spec.Badges.Add((raceName, UiTheme.WithAlpha(UiTheme.Primary, 0.92f), UiTheme.OnAccent));
+                if (card.IncludeHair) spec.Badges.Add(("含发型", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Text));
+                if (!string.IsNullOrWhiteSpace(card.CustomizePlusProfileId)) spec.Badges.Add(("C+ 身材", UiTheme.Cyan, new Vector4(0.04f, 0.1f, 0.13f, 1f)));
+                if (isRandomPick) spec.Badges.Add(("🎲 随机", UiTheme.Cyan, new Vector4(0.04f, 0.1f, 0.13f, 1f)));
+                if (card.IsFavorite) spec.Badges.Add(("★", UiTheme.WithAlpha(UiTheme.CardBg, 0.9f), UiTheme.Primary));
+                spec.Hover.Add(new HoverIcon("★", card.IsFavorite ? "取消收藏" : "收藏这张角色卡"));
+                spec.Hover.Add(new HoverIcon("📷", "重拍封面（抓拍当前画面）"));
+                spec.Hover.Add(new HoverIcon("🗑", "删除这张角色卡（不改动角色当前外观）"));
 
-            if (hit.HasFlag(PosterHit.Clicked)) ApplyCharacterCardToSelf(card);
-            if (hit.HasFlag(PosterHit.RightClicked))
-            {
-                _ctxCardId = card.Id;
-                ImGui.OpenPopup("CardContextPopup##Wardrobe");
+                var hit = DrawPosterCard(spec, pos, cardW, cardH);
+
+                if (hit.HasFlag(PosterHit.Clicked)) ApplyCharacterCardToSelf(card);
+                if (hit.HasFlag(PosterHit.RightClicked))
+                {
+                    _ctxCardId = card.Id;
+                    ImGui.OpenPopup("CardContextPopup##Wardrobe");
+                }
+                if (hit.HasFlag(PosterHit.Favorite))
+                {
+                    card.IsFavorite = !card.IsFavorite;
+                    _saveConfig();
+                    SetToast(card.IsFavorite ? "已收藏角色卡「" + card.Name + "」★" : "已取消收藏角色卡「" + card.Name + "」");
+                }
+                if (hit.HasFlag(PosterHit.Photo)) CaptureCharacterCardCover(card);
+                if (hit.HasFlag(PosterHit.Delete)) RequestDeleteCharacterCard(card);
+                HandlePosterCommon(hit, key, card.Name, card.CoverImagePath, Array.Empty<HoverIcon>(), "角色卡");
             }
-            if (hit.HasFlag(PosterHit.Favorite))
+
+            if (ImGui.BeginPopup("CardContextPopup##Wardrobe"))
             {
-                card.IsFavorite = !card.IsFavorite;
-                _saveConfig();
-                SetToast(card.IsFavorite ? "已收藏角色卡「" + card.Name + "」★" : "已取消收藏角色卡「" + card.Name + "」");
+                try
+                {
+                    var ctxCard = _config.CharacterCards.FirstOrDefault(x => x != null && string.Equals(x.Id, _ctxCardId, StringComparison.OrdinalIgnoreCase));
+                    if (ctxCard != null) DrawCardContextMenu(ctxCard);
+                    else ImGui.CloseCurrentPopup();
+                }
+                finally
+                {
+                    ImGui.EndPopup();
+                }
             }
-            if (hit.HasFlag(PosterHit.Photo)) CaptureCharacterCardCover(card);
-            if (hit.HasFlag(PosterHit.Delete)) RequestDeleteCharacterCard(card);
-            HandlePosterCommon(hit, key, card.Name, card.CoverImagePath, Array.Empty<HoverIcon>(), "角色卡");
+            ImGui.SetCursorScreenPos(origin);
+            ImGui.Dummy(new Vector2(1f, rows * rowPitch + 6f));
         }
-
-        if (ImGui.BeginPopup("CardContextPopup##Wardrobe"))
+        finally
         {
-            var ctxCard = _config.CharacterCards.FirstOrDefault(x => x != null && string.Equals(x.Id, _ctxCardId, StringComparison.OrdinalIgnoreCase));
-            if (ctxCard != null) DrawCardContextMenu(ctxCard);
-            else ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
+            ImGui.EndChild();
+            ImGui.PopStyleVar();
         }
-        int rows = (items.Count + cols - 1) / cols;
-        ImGui.SetCursorScreenPos(origin);
-        ImGui.Dummy(new Vector2(1f, rows * (cardH + gap) + 6f));
-        ImGui.EndChild();
-        ImGui.PopStyleVar();
     }
 
     private bool ApplyCharacterCardToSelf(CharacterCard card)

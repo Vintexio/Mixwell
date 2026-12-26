@@ -40,18 +40,40 @@ public sealed class ModIndexService : IDisposable
         ("lavabod", "Bibo", "Lavabod"),
         ("eve", "Bibo", "Eve"),
         ("rue", "Bibo", "Rue"),
-        ("titanfirm", "TRE", "TitanFirm"),
+        ("ruel", "Bibo", "Rue"),
+        ("ruem", "Bibo", "Rue"),
+        ("rues", "Bibo", "Rue"),
+        ("urue", "Bibo", "Rue"),
+        ("urs", "Bibo", "Uranus"),
+        ("uranus", "Bibo", "Uranus"),
+        ("neolithe", "Bibo", "NeoLithe"),
+        ("neobelly", "Bibo", "NeoLithe"),
+        ("neosbelly", "Bibo", "NeoLithe"),
+        ("neombelly", "Bibo", "NeoLithe"),
+        ("nymph", "Bibo", "Nymph+"),
+        ("venus", "Bibo", "Venus"),
+        ("bimbo", "Bibo", "Bimbo+"),
+        ("tuna", "Bibo", "Tuna"),
+        ("yurippie", "Bibo", "Yurippie"),
+        ("citrus", "Bibo", "Citrus+"),
+        ("titanfirm", "Gen3", "TitanFirm"),
+        ("titan firm", "Gen3", "TitanFirm"),
+        ("tight&firm", "Gen3", "TitanFirm"),
+        ("tight & firm", "Gen3", "TitanFirm"),
+        ("delphinium", "Gen3", "Delphinium"),
+        ("shapely", "Gen3", "Shapely"),
         ("tre", "TRE", "TRE"),
         ("gen3", "Gen3", "Gen3"),
+        ("gen 3", "Gen3", "Gen3"),
         ("genesis", "Gen3", "Genesis"),
         ("tbse", "TBSE", "TBSE"),
         ("hr3", "TBSE", "HR3"),
     };
 
-    // 过短、容易被普通英文单词包含的关键词（every / true / tree 等）必须按整词匹配。
+    // 过短、容易被普通英文单词包含的关键词（every / true / tree / yours 等）必须按整词匹配。
     private static readonly HashSet<string> BoundarySensitiveBodyKeywords = new(StringComparer.OrdinalIgnoreCase)
     {
-        "eve", "rue", "tre"
+        "eve", "rue", "tre", "urs", "yab", "tuna", "venus", "citrus"
     };
 
     private static readonly HashSet<string> PreviewSubdirNames = new(StringComparer.OrdinalIgnoreCase)
@@ -165,7 +187,20 @@ public sealed class ModIndexService : IDisposable
     private readonly object _lock = new();
     private List<ModEntry> _entries = new();
     private Dictionary<string, ModEntry> _entryByDir = new(StringComparer.OrdinalIgnoreCase);
+    private long _dataRevision = 1;
+    private long _entriesVersion = 1;
+    private IReadOnlyList<ModEntry>? _cachedSnapshot;
+    private long _cachedSnapshotVersion = -1;
+    private bool _cachedSnapshotOnlyWearable;
+    private IReadOnlyList<ModEntry>? _cachedAllEntriesSnapshot;
+    private long _cachedAllEntriesVersion = -1;
     private CancellationTokenSource? _scanCts;
+
+    /// <summary>单调递增的数据版本号：扫描完成、Penumbra 状态刷新、或配置元数据变更时递增，供 UI 做 O(1) 缓存失效判断。</summary>
+    public long DataRevision => Interlocked.Read(ref _dataRevision);
+
+    /// <summary>通知外部视图依赖的数据已变化（收藏/置顶/备注/标签/排序等）。</summary>
+    public void BumpRevision() => Interlocked.Increment(ref _dataRevision);
 
     public bool IsScanning { get; private set; }
     public int ScannedCount { get; private set; }
@@ -277,6 +312,16 @@ public sealed class ModIndexService : IDisposable
         {
             family = descFamily;
             bodySubType = descSubType;
+        }
+        else if (TryDetectBodyInfo(entry.Author, out var authorFamily, out var authorSubType))
+        {
+            family = authorFamily;
+            bodySubType = authorSubType;
+        }
+        else if (TryDetectBodyInfo(entry.DirectoryName, out var dirFamily, out var dirSubType))
+        {
+            family = dirFamily;
+            bodySubType = dirSubType;
         }
         else if (entry.ReplacedGamePaths != null)
         {
@@ -432,19 +477,37 @@ public sealed class ModIndexService : IDisposable
 
     public IReadOnlyList<ModEntry> GetSnapshot()
     {
+        bool onlyWearable = _config.OnlyGlamourerWearableMods;
         lock (_lock)
         {
+            if (_cachedSnapshot != null
+                && _cachedSnapshotVersion == _entriesVersion
+                && _cachedSnapshotOnlyWearable == onlyWearable)
+            {
+                return _cachedSnapshot;
+            }
+
             // 只做读取时筛选，不改原始缓存文件；关闭开关立刻恢复全库。
-            if (_config.OnlyGlamourerWearableMods)
-                return _entries.Where(IsGlamourerWearable).ToList();
-            return _entries.ToList();
+            _cachedSnapshot = onlyWearable
+                ? _entries.Where(IsGlamourerWearable).ToList()
+                : _entries.ToList();
+            _cachedSnapshotVersion = _entriesVersion;
+            _cachedSnapshotOnlyWearable = onlyWearable;
+            return _cachedSnapshot;
         }
     }
 
     /// <summary>返回完整索引快照，不受「仅收录可试穿」显示筛选影响；供衣橱按目录解析已绑定部件。</summary>
     public IReadOnlyList<ModEntry> GetAllEntriesSnapshot()
     {
-        lock (_lock) return _entries.ToList();
+        lock (_lock)
+        {
+            if (_cachedAllEntriesSnapshot != null && _cachedAllEntriesVersion == _entriesVersion)
+                return _cachedAllEntriesSnapshot;
+            _cachedAllEntriesSnapshot = _entries.ToList();
+            _cachedAllEntriesVersion = _entriesVersion;
+            return _cachedAllEntriesSnapshot;
+        }
     }
 
     public ModEntry? FindByDir(string dirName)
@@ -545,7 +608,11 @@ public sealed class ModIndexService : IDisposable
             {
                 _entries = sorted;
                 _entryByDir = map;
+                _entriesVersion++;
+                _cachedSnapshot = null;
+                _cachedAllEntriesSnapshot = null;
             }
+            Interlocked.Increment(ref _dataRevision);
 
             SaveCacheToDisk(sorted);
             RefreshLivePenumbraStatesAndConflicts();
@@ -826,6 +893,8 @@ public sealed class ModIndexService : IDisposable
                     mod.IsShadowedByConflict = true;
             }
         }
+
+        Interlocked.Increment(ref _dataRevision);
     }
 
     private void LoadCacheFromDisk()
@@ -859,7 +928,11 @@ public sealed class ModIndexService : IDisposable
             {
                 _entries = list;
                 _entryByDir = list.ToDictionary(e => e.DirectoryName, StringComparer.OrdinalIgnoreCase);
+                _entriesVersion++;
+                _cachedSnapshot = null;
+                _cachedAllEntriesSnapshot = null;
             }
+            Interlocked.Increment(ref _dataRevision);
             var wearableCount = list.Count(IsGlamourerWearable);
             var onlyWearable = _config.OnlyGlamourerWearableMods;
             var includedCount = onlyWearable ? wearableCount : list.Count;

@@ -1,0 +1,1722 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>Glamourer.Api</name>
+    </assembly>
+    <members>
+        <member name="T:Glamourer.Api.Api.IGlamourerApi">
+            <summary> The full API available. </summary>
+        </member>
+        <member name="P:Glamourer.Api.Api.IGlamourerApi.Designs">
+            <inheritdoc cref="T:Glamourer.Api.Api.IGlamourerApiDesigns"/>
+        </member>
+        <member name="P:Glamourer.Api.Api.IGlamourerApi.Items">
+            <inheritdoc cref="T:Glamourer.Api.Api.IGlamourerApiItems"/>
+        </member>
+        <member name="P:Glamourer.Api.Api.IGlamourerApi.State">
+            <inheritdoc cref="T:Glamourer.Api.Api.IGlamourerApiState"/>
+        </member>
+        <member name="P:Glamourer.Api.Api.IGlamourerApi.Plugin">
+            <inheritdoc cref="T:Glamourer.Api.Api.IGlamourerApiPlugin"/>
+        </member>
+        <member name="T:Glamourer.Api.Api.IGlamourerApiBase">
+            <summary> Basic API functions. </summary>
+        </member>
+        <member name="P:Glamourer.Api.Api.IGlamourerApiBase.ApiVersion">
+            <summary>
+            Get the current API version of the Glamourer available in this installation.
+            Major version changes indicate incompatibilities, minor version changes are backward-compatible additions.
+            </summary>
+        </member>
+        <member name="P:Glamourer.Api.Api.IGlamourerApiBase.AutoReloadGearEnabled">
+            <summary>
+            Get the current state of AutoRedrawEquipOnChanges setting in Glamourer configuration.
+            Determines whether Glamourer handles ReapplyState calls upon mod option changes or not.
+            </summary>
+        </member>
+        <member name="T:Glamourer.Api.Api.IGlamourerApiDesigns">
+            <summary> All functions related to Glamourer designs. </summary>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignList">
+            <summary> Obtain a list of all available designs. </summary>
+            <returns> A dictionary of all designs from their GUID to their current display name. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignListExtended">
+            <summary> Obtain a list of all available designs with some display information for the designs. </summary>
+            <returns> A dictionary of all designs from their GUID to their current display name. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetExtendedDesignData(System.Guid)">
+            <summary> Obtain the additional data returned by <seealso cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignListExtended"/> for a specific design. </summary>
+            <param name="designId"> The GUID of the design to query. </param>
+            <returns> The additional data of the design if it exists, empty data otherwise. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesign(System.Guid,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Apply an existing design to an actor.  </summary>
+            <param name="designId"> The GUID of the design to apply. </param>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once, Equipment, Customization, Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.)</param>
+            <returns> DesignNotFound, ActorNotFound, InvalidKey, Success. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesignName(System.Guid,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Apply an existing design to an actor.  </summary>
+            <param name="designId"> The GUID of the design to apply. </param>
+            <param name="playerName"> The name of the players to be manipulated. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once, Equipment, Customization, Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.)</param>
+            <returns> DesignNotFound, ActorNotFound, InvalidKey, Success. </returns>
+            /// <remarks>
+            The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+            Only players are checked for name equality, no NPCs.<br/>
+            If multiple players of the same name are found, all of them are reverted.<br/>
+            Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.AddDesign(System.String,System.String)">
+            <summary> Add a new design and write it to disk. </summary>
+            <param name="designInput"> The content of the design in Base64 or JSON object format. </param>
+            <param name="name"> The name of the design to be created. </param>
+            <returns> CouldNotParse on failure to parse, Success; along with the GUID of the newly created design upon success or a 0-GUID otherwise. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.DeleteDesign(System.Guid)">
+            <summary> Delete an existing design. </summary>
+            <param name="designId"> The GUID of the design to be deleted. </param>
+            <returns> Success or NothingDone. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignBase64(System.Guid)">
+            <summary> Obtain the Base64 string of a design. </summary>
+            <param name="designId"> The GUID of the design to query. </param>
+            <returns> A Base64 string of the design data on success or null. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignJObject(System.Guid)">
+            <summary> Obtain a NewtonsoftJson JObject of a design. </summary>
+            <param name="designId"> The GUID of the design to query. </param>
+            <returns> A JObject containing the designs data on success or null. </returns>
+        </member>
+        <member name="T:Glamourer.Api.Api.IGlamourerApiItems">
+            <summary> All functions related to items. </summary>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiItems.SetItem(System.Int32,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Set a single item on an actor. </summary>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="slot"> The slot to apply the item to. </param>
+            <param name="itemId"> The (Custom) ID of the item to apply. </param>
+            <param name="stains"> The IDs of the stains to apply to the item. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.)</param>
+            <returns> ItemInvalid, ActorNotFound, ActorNotHuman, InvalidKey, Success. </returns>
+            <remarks> The item ID can be a custom item ID in Glamourer's format for models without an associated item, or a normal game item ID. </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiItems.SetItemName(System.String,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Set a single item on players. </summary>
+            <param name="playerName"> The name of the players to be manipulated. </param>
+            <param name="slot"> The slot to apply the item to. </param>
+            <param name="itemId"> The (Custom) ID of the item to apply. </param>
+            <param name="stains"> The IDs of the stains to apply to the item. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.)</param>
+            <returns> ItemInvalid, ActorNotFound, ActorNotHuman, InvalidKey, Success. </returns>
+            <remarks>
+            The item ID can be a custom item ID in Glamourer's format for models without an associated item, or a normal game item ID.<br/>
+            The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+            Only players are checked for name equality, no NPCs.<br/>
+            If multiple players of the same name are found, all of them are modified.<br/>
+            Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItem(System.Int32,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Set a single bonus item on an actor. </summary>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="slot"> The bonus slot to apply the item to. </param>
+            <param name="bonusItemId"> The bonus item sheet ID of the item to apply (including stain). </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.)</param>
+            <returns> ItemInvalid, ActorNotFound, ActorNotHuman, InvalidKey, Success. </returns>
+            <remarks> The bonus item ID can currently not be a custom item ID in Glamourer's format for models without an associated item. Use 0 to remove the bonus item. </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItemName(System.String,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Set a single bonus item on an actor. </summary>
+            <param name="playerName"> The game object index of the actor to be manipulated. </param>
+            <param name="slot"> The bonus slot to apply the item to. </param>
+            <param name="bonusItemId"> The bonus item sheet ID of the item to apply (including stain). </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.)</param>
+            <returns> ItemInvalid, ActorNotFound, ActorNotHuman, InvalidKey, Success. </returns>
+            <remarks>
+            The bonus item ID can currently not be a custom item ID in Glamourer's format for models without an associated item. Use 0 to remove the bonus item. <br/>
+            The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+            Only players are checked for name equality, no NPCs.<br/>
+            If multiple players of the same name are found, all of them are modified.<br/>
+            Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaState(System.Int32,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Set the defined Meta State flags to the active or inactive state on actor. </summary>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="types"> The flags defining which meta states to update to the new value. This can be multiple at once. </param>
+            <param name="newValue"> The new value to update to. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once (see <see cref="F:Glamourer.Api.Enums.ApplyFlag.Once"/>.)</param>
+            <returns> ItemInvalid, ActorNotFound, ActorNotHuman, InvalidKey, Success. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaStateName(System.String,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Set the defined Meta State flags to the active or inactive state on actor (by name) </summary>
+            <param name="playerName"> The name of the players to be manipulated. </param>
+            <param name="types"> The flags defining which meta states to update to the new value. This can be multiple at once. </param>
+            <param name="newValue"> The new value to update to. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once (see <see cref="F:Glamourer.Api.Enums.ApplyFlag.Once"/>.)</param>
+            <returns> ItemInvalid, ActorNotFound, ActorNotHuman, InvalidKey, Success. </returns>
+        </member>
+        <member name="T:Glamourer.Api.Api.IGlamourerApiPlugin">
+            <summary> Any functions related to Glamourer's own plugin state. </summary>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenMainWindow(System.Nullable{System.Boolean},Glamourer.Api.Enums.MainTabType)">
+            <summary> Open or close Glamourer's main window, optionally to a specific tab. </summary>
+            <param name="open"> Whether the window should be open or closed. If this is null, it will be toggled instead. </param>
+            <param name="tab"> The tab to select. </param>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenDesign(System.Guid)">
+            <summary> Open Glamourer's main window to the designs tab, selecting a specific design. </summary>
+            <param name="designId"> The GUID of the design to select. If this is empty or can not be found, the current selection will be kept. </param>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorIndex(System.Int32)">
+            <summary> Open Glamourer's main window to the actors tab, selecting a specific actor. </summary>
+            <param name="objectIndex"> The object index of the actor to select. If this is negative or does not exist, the current selection will be kept. </param>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorName(System.String,System.UInt16)">
+            <summary> Open Glamourer's main window to the actors tab, selecting a specific player character if available. </summary>
+            <param name="name"> The name of the actor to select. </param>
+            <param name="world"> The home world of the actor to select. If this is <see cref="F:System.UInt16.MaxValue"/>, the first actor with matching name will be used. </param>
+            <remarks> If no matching actor can be found either as already saved state or as currently available actor, the current selection will be kept. </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenQuickDesignBar(System.Nullable{System.Boolean},System.Guid)">
+            <summary> Open or close Glamourer's quick design bar, optionally to a specific design. </summary>
+            <param name="open"> Whether the bar should be open or closed. If this is null, it will be toggled instead. </param>
+            <param name="designId"> The design to select in the quick design combo. If this is empty or does not exist, the current selection will be kept. </param>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarIndex(System.Nullable{System.Boolean},System.Int32)">
+            <summary> Open or close Glamourer's equipment bar, optionally to a specific actor state. </summary>
+            <param name="open"> Whether the bar should be open or closed. If this is null, it will be toggled instead. </param>
+            <param name="objectIndex"> The object index of the actor to select. If this is negative or does not exist, the current selection will be kept. </param>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarName(System.Nullable{System.Boolean},System.String,System.UInt16)">
+            <summary> Open or close Glamourer's equipment bar, optionally to a specific actor state. </summary>
+            <param name="open"> Whether the bar should be open or closed. If this is null, it will be toggled instead. </param>
+            <param name="name"> The name of the actor to select. </param>
+            <param name="world"> The home world of the actor to select. If this is <see cref="F:System.UInt16.MaxValue"/>, the first actor with matching name will be used. </param>
+            <remarks> If no matching actor can be found either as already saved state or as currently available actor, the current selection will be kept. </remarks>
+        </member>
+        <member name="T:Glamourer.Api.Api.IGlamourerApiState">
+            <summary> Any functions related to Glamourer's state tracking. </summary>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.GetState(System.Int32,System.UInt32)">
+            <summary> Get the current Glamourer state of an actor. </summary>
+            <param name="objectIndex"> The game object index of the desired actor. </param>
+            <param name="key"> A key to unlock the state if necessary. </param>
+            <returns> ActorNotFound, InvalidKey or Success, and the state on success. </returns>
+            <remarks> The actor does not need to have a prior Glamourer state as long as it can be found. </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.GetStateName(System.String,System.UInt32)">
+            <summary> Get the current Glamourer state of a player character. </summary>
+            <param name="playerName"> The name of the desired player. </param>
+            <param name="key"> A key to unlock the state if necessary. </param>
+            <returns> ActorNotFound, InvalidKey or Success, and the state on success. </returns>
+            <remarks>
+            The player does not have to be currently available as long as he has a persisted Glamourer state.
+            Only players are checked for name equality, no NPCs.
+            If multiple players of the same name are found, the first is returned.
+            Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64(System.Int32,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64Name(System.String,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Apply a supplied state to an actor. </summary>
+            <param name="applyState"> The state, which can be either a Glamourer-supplied JObject or a Base64 string. </param>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the application. Respects Once, Equipment, Customization and Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, ActorNotHuman, Success. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.ApplyStateName(System.Object,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Apply a supplied state to players. </summary>
+            <param name="applyState"> The state, which can be either a Glamourer-supplied JObject or a Base64 string. </param>
+            <param name="playerName"> The name of the player to be manipulated. </param>
+            <param name="key"> A key to unlock or lock the state if necessary. </param>
+            <param name="flags"> The flags used for the application. Respects Once, Equipment, Customization and Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, ActorNotHuman, Success. </returns>
+            <remarks>
+              The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+              Only players are checked for name equality, no NPCs.<br/>
+              If multiple players of the same name are found, all of them are manipulated.<br/>
+              Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Reapply the Glamourer state of an actor. </summary>
+            <param name="objectIndex"> The game object index of the actor to reapply. </param>
+            <param name="key"> A key to lock the state if necessary. </param>
+            <param name="flags"> The flags used for the application. Respects Once and Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, ActorNotHuman, Success. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Reapply the Glamourer state of players. </summary>
+            <param name="playerName"> The name of the players to reapply. </param>
+            <param name="key"> A key to lock the state if necessary. </param>
+            <param name="flags"> The flags used for the application. Respects Once and Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, ActorNotHuman, Success. </returns>
+            <remarks>
+              The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+              Only players are checked for name equality, no NPCs.<br/>
+              If multiple players of the same name are found, all of them are manipulated.<br/>
+              Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.RevertState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Revert the Glamourer state of an actor to Game state. </summary>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="key"> A key to unlock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Equipment and Customization (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, Success, NothingDone. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.RevertStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Revert the Glamourer state of players to game state. </summary>
+            <param name="playerName"> The name of the players to be reverted. </param>
+            <param name="key"> A key to unlock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Equipment and Customization (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, Success, NothingDone. </returns>
+            <remarks>
+              The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+              Only players are checked for name equality, no NPCs.<br/>
+              If multiple players of the same name are found, all of them are reverted.<br/>
+              Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.UnlockState(System.Int32,System.UInt32)">
+            <summary> Unlock the Glamourer state of an actor with a key. </summary>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="key"> A key to unlock the state. </param>
+            <returns> ActorNotFound, InvalidKey, Success, NothingDone. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.CanUnlock(System.Int32,System.UInt32,System.Boolean@,System.Boolean@)">
+            <summary> Returns whether the Glamourer state of an actor has been locked and whether the supplied key can unlock it. </summary>
+            <param name="objectIndex"> The game object index of the actor to be checked. </param>
+            <param name="key"> A key to unlock the state. </param>
+            <param name="isLocked"> Whether the state is locked. </param>
+            <param name="canUnlock"> Whether the supplied key can unlock the state. </param>
+            <returns> ActorNotFound, InvalidState, Success. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.UnlockStateName(System.String,System.UInt32)">
+            <summary> Unlock the Glamourer state of players with a key. </summary>
+            <param name="playerName"> The name of the players to be unlocked. </param>
+            <param name="key"> A key to unlock the state. </param>
+            <returns> InvalidKey, Success, NothingDone. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.DeletePlayerState(System.String,System.UInt16,System.UInt32)">
+            <summary> Completely remove an existing state of a uniquely identified player. </summary>
+            <param name="playerName"> The name of the player. </param>
+            <param name="worldId"> The ID of the player's home world. If this is <see cref="F:System.UInt16.MaxValue"/>, all worlds are considered. </param>
+            <param name="key"> A key to unlock the state. </param>
+            <returns> InvalidKey, Success, NothingDone. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.UnlockAll(System.UInt32)">
+            <summary> Unlock all active glamourer states with a key. </summary>
+            <param name="key"> The key to unlock states with. </param>
+            <returns> The number of unlocked states. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomation(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Revert the Glamourer state of an actor to automation state. </summary>
+            <param name="objectIndex"> The game object index of the actor to be manipulated. </param>
+            <param name="key"> A key to unlock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once and Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, Success, NothingDone. </returns>
+        </member>
+        <member name="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomationName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <summary> Revert the Glamourer state of players to automation state. </summary>
+            <param name="playerName"> The name of the players to be reverted. </param>
+            <param name="key"> A key to unlock the state if necessary. </param>
+            <param name="flags"> The flags used for the reversion. Respects Once and Lock (see <see cref="T:Glamourer.Api.Enums.ApplyFlag"/>.) </param>
+            <returns> ActorNotFound, InvalidKey, Success, NothingDone. </returns>
+            <remarks>
+              The player does not have to be currently available as long as he has a persisted Glamourer state.<br/>
+              Only players are checked for name equality, no NPCs.<br/>
+              If multiple players of the same name are found, all of them are reverted.<br/>
+              Prefer to use the index-based function unless you need to get the state of someone currently unavailable.
+            </remarks>
+        </member>
+        <member name="E:Glamourer.Api.Api.IGlamourerApiState.StateChanged">
+            <summary> Invoked with the game object pointer (if available) whenever an actors tracked state changes. </summary>
+        </member>
+        <member name="E:Glamourer.Api.Api.IGlamourerApiState.StateChangedWithType">
+            <summary> Invoked with the game object pointer (if available) whenever an actors tracked state changes, with the type of change. </summary>
+        </member>
+        <member name="E:Glamourer.Api.Api.IGlamourerApiState.StateFinalized">
+            <summary> Invoked with the game object pointer (if available) whenever an actors tracked state finalizes a grouped change consisting of multiple smaller changes. </summary>
+        </member>
+        <member name="E:Glamourer.Api.Api.IGlamourerApiState.GPoseChanged">
+            <summary> Invoked when the player enters or leaves GPose (true => entered GPose, false => left GPose). </summary>
+        </member>
+        <member name="E:Glamourer.Api.Api.IGlamourerApiState.AutoReloadGearChanged">
+            <summary> An event that triggers when the auto-reload gear setting changes. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.ApiBonusSlot">
+            <summary> Bonus item slots restricted to API-relevant slots. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiBonusSlot.Unknown">
+            <summary> No slot. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiBonusSlot.Glasses">
+            <summary> The Glasses slot. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.ApiEquipSlot">
+            <summary> Equip slots restricted to API-relevant slots, but compatible with GameData.EquipSlots. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Unknown">
+            <summary> No slot. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.MainHand">
+            <summary> Mainhand, also used for both-handed weapons. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.OffHand">
+            <summary> Offhand, used for shields or if you want to apply the offhand component of certain weapons. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Head">
+            <summary> Head. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Body">
+            <summary> Body. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Hands">
+            <summary> Hands. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Legs">
+            <summary> Legs. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Feet">
+            <summary> Feet. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Ears">
+            <summary> Ears. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Neck">
+            <summary> Neck. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.Wrists">
+            <summary> Wrists. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.RFinger">
+            <summary> Right Finger. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApiEquipSlot.LFinger">
+            <summary> Left Finger. </summary>
+            <remarks> Not officially existing, means "weapon could be equipped in either hand" for the game. </remarks>
+        </member>
+        <member name="T:Glamourer.Api.Enums.ApplyFlag">
+            <summary> Application flags that can be used in different situations. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlag.Once">
+            <summary> Apply the selected manipulation only once, without forcing the state into automation. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlag.Equipment">
+            <summary> Apply the selected manipulation on the equipment (might be more or less supported). </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlag.Customization">
+            <summary> Apply the selected manipulation on the customizations (might be more or less supported). </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlag.Lock">
+            <summary> Lock the state with the given key after applying the selected manipulation </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.ApplyFlagEx">
+            <summary> Extensions for apply flags. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlagEx.DesignDefault">
+            <summary> The default application flags for design-based manipulations. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlagEx.StateDefault">
+            <summary> The default application flags for state-based manipulations. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.ApplyFlagEx.RevertDefault">
+            <summary> The default application flags for reverse manipulations. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.GlamourerApiEc">
+            <summary> Return codes for API functions. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.Success">
+            <summary> The function succeeded. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.NothingDone">
+            <summary> The function did not encounter a problem, but also did not do anything. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.ActorNotFound">
+            <summary> The requested actor was not found. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.ActorNotHuman">
+            <summary> The requested actor was not human, but should have been. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.DesignNotFound">
+            <summary> The requested design was not found. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.ItemInvalid">
+            <summary> The requested item was not found or could not be applied to the requested slot. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.InvalidKey">
+            <summary> The state of an actor could not be manipulated because it was locked and the provided key could not unlock it. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.InvalidState">
+            <summary> The provided object could not be converted into a valid Glamourer state to apply. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.CouldNotParse">
+            <summary> The provided design input could not be parsed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.GlamourerApiEc.UnknownError">
+            <summary> An unknown error occured. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.MainTabType">
+            <summary> The tab types selectable for the UI. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.None">
+            <summary> Select no specific tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Settings">
+            <summary> Select the Settings tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Debug">
+            <summary> Select the Debug tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Actors">
+            <summary> Select the Actors tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Designs">
+            <summary> Select the Designs tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Automation">
+            <summary> Select the Automation tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Unlocks">
+            <summary> Select the Unlocks tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Messages">
+            <summary> Select the Messages tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.Npcs">
+            <summary> Select the NPCs tab. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.MainTabType.MountReplacement">
+            <summary> Select the Mount Replacement tab. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.MetaFlag">
+            <summary> Application flags for setting the meta state of an actor. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.StateChangeType">
+            <summary> What type of information changed in a state. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Model">
+            <summary> A characters saved state had the model id changed. This means everything may have changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.EntireCustomize">
+            <summary> A characters saved state had multiple customization values changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Customize">
+            <summary> A characters saved state had a customization value changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Equip">
+            <summary> A characters saved state had an equipment piece changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Weapon">
+            <summary> A characters saved state had its weapons changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Stains">
+            <summary> A characters saved state had a stain changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Crest">
+            <summary> A characters saved state had a crest visibility changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Parameter">
+            <summary> A characters saved state had its customize parameter changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.MaterialValue">
+            <summary> A characters saved state had a material color table value changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Design">
+            <summary> A characters saved state had a design applied. This means everything may have changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Reset">
+            <summary> A characters saved state had its state reset to its game values. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Other">
+            <summary> A characters saved state had a meta toggle changed. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.Reapply">
+            <summary> A characters state was reapplied. Data is null. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateChangeType.BonusItem">
+            <summary> A characters saved state had a bonus item changed. </summary>
+        </member>
+        <member name="T:Glamourer.Api.Enums.StateFinalizationType">
+            <summary> What type of Glamourer process was performed on the actors state to update it. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.ModelChange">
+            <summary> A characters saved state had the model id altered. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.DesignApplied">
+            <summary> A singular Design was applied to an actors state. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.Revert">
+            <summary> A characters saved state had been reset to game values. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.RevertCustomize">
+            <summary> A characters saved state had only its customization data reset to game state. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.RevertEquipment">
+            <summary> A characters saved state had only its equipment data reset to game state. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.RevertAdvanced">
+            <summary> A characters saved state had its advanced values reverted to game state. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.RevertAutomation">
+            <summary> A characters saved state was reverted to automation state on top of their game state </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.Reapply">
+            <summary> A characters saved state had a generic reapply as a single operation. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.ReapplyAutomation">
+            <summary> A characters saved state had their automation state reapplied over their existing state. </summary>
+        </member>
+        <member name="F:Glamourer.Api.Enums.StateFinalizationType.Gearset">
+            <summary> A characters save state finished applying all updated slots for game state on gearset change or initial load. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetDesignList">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignList"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignList.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignList"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetDesignList.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetDesignList.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignList.Invoke">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignList"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignList.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetDesignListExtended">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignListExtended"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignListExtended.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignListExtended"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetDesignListExtended.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetDesignListExtended.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignListExtended.Invoke">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignList"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignListExtended.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetExtendedDesignData">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetExtendedDesignData(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetExtendedDesignData.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetExtendedDesignData(System.Guid)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetExtendedDesignData.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetExtendedDesignData.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetExtendedDesignData.Invoke(System.Guid)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetExtendedDesignData(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetExtendedDesignData.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ApplyDesign">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesign(System.Guid,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyDesign.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesign(System.Guid,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ApplyDesign.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ApplyDesign.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyDesign.Invoke(System.Guid,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesign(System.Guid,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyDesign.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ApplyDesignName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesignName(System.Guid,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyDesignName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesignName(System.Guid,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ApplyDesignName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ApplyDesignName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyDesignName.Invoke(System.Guid,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.ApplyDesignName(System.Guid,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyDesignName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.AddDesign">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.AddDesign(System.String,System.String)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AddDesign.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.AddDesign(System.String,System.String)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.AddDesign.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.AddDesign.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AddDesign.Invoke(System.String,System.String,System.Guid@)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.AddDesign(System.String,System.String)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AddDesign.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.DeleteDesign">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.DeleteDesign(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.DeleteDesign.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.DeleteDesign(System.Guid)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.DeleteDesign.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.DeleteDesign.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.DeleteDesign.Invoke(System.Guid)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.DeleteDesign(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.DeleteDesign.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetDesignBase64">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignBase64(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignBase64.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignBase64(System.Guid)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetDesignBase64.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetDesignBase64.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignBase64.Invoke(System.Guid)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignBase64(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignBase64.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetDesignJObject">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignJObject(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignJObject.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignJObject(System.Guid)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetDesignJObject.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetDesignJObject.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignJObject.Invoke(System.Guid)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiDesigns.GetDesignJObject(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetDesignJObject.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiDesigns)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.SetItem">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetItem(System.Int32,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetItem.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetItem(System.Int32,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.SetItem.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.SetItem.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetItem.Invoke(System.Int32,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetItem(System.Int32,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetItem.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiItems)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.SetItemName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetItemName(System.String,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetItemName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetItemName(System.String,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.SetItemName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.SetItemName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetItemName.Invoke(System.String,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetItem(System.Int32,Glamourer.Api.Enums.ApiEquipSlot,System.UInt64,System.Collections.Generic.IReadOnlyList{System.Byte},System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetItemName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiItems)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.SetBonusItem">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItem(System.Int32,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetBonusItem.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItem(System.Int32,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.SetBonusItem.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.SetBonusItem.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetBonusItem.Invoke(System.Int32,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItem(System.Int32,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetBonusItem.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiItems)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.SetBonusItemName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItemName(System.String,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetBonusItemName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItemName(System.String,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.SetBonusItemName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.SetBonusItemName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetBonusItemName.Invoke(System.String,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetBonusItemName(System.String,Glamourer.Api.Enums.ApiBonusSlot,System.UInt64,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetBonusItemName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiItems)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.SetMetaState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaState(System.Int32,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetMetaState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaState(System.Int32,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.SetMetaState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.SetMetaState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetMetaState.Invoke(System.Int32,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaState(System.Int32,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetMetaState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiItems)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.SetMetaStateName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaStateName(System.String,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetMetaStateName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaStateName(System.String,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.SetMetaStateName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.SetMetaStateName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetMetaStateName.Invoke(System.String,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiItems.SetMetaStateName(System.String,Glamourer.Api.Enums.MetaFlag,System.Boolean,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.SetMetaStateName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiItems)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ApiVersion">
+            <inheritdoc cref="P:Glamourer.Api.Api.IGlamourerApiBase.ApiVersion"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApiVersion.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="P:Glamourer.Api.Api.IGlamourerApiBase.ApiVersion"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ApiVersion.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ApiVersion.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApiVersion.Invoke">
+            <inheritdoc cref="P:Glamourer.Api.Api.IGlamourerApiBase.ApiVersion"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApiVersion.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiBase)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.AutoReloadGearEnabled">
+            <inheritdoc cref="P:Glamourer.Api.Api.IGlamourerApiBase.AutoReloadGearEnabled"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AutoReloadGearEnabled.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="P:Glamourer.Api.Api.IGlamourerApiBase.AutoReloadGearEnabled"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.AutoReloadGearEnabled.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.AutoReloadGearEnabled.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AutoReloadGearEnabled.Invoke">
+            <inheritdoc cref="P:Glamourer.Api.Api.IGlamourerApiBase.AutoReloadGearEnabled"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AutoReloadGearEnabled.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiBase)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenMainWindow">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenMainWindow(System.Nullable{System.Boolean},Glamourer.Api.Enums.MainTabType)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenMainWindow.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenMainWindow(System.Nullable{System.Boolean},Glamourer.Api.Enums.MainTabType)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenMainWindow.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenMainWindow.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenMainWindow.Invoke(System.Nullable{System.Boolean},Glamourer.Api.Enums.MainTabType)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenMainWindow(System.Nullable{System.Boolean},Glamourer.Api.Enums.MainTabType)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenMainWindow.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenDesign">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenDesign(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenDesign.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenDesign(System.Guid)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenDesign.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenDesign.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenDesign.Invoke(System.Guid)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenDesign(System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenDesign.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenActorIndex">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorIndex(System.Int32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenActorIndex.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorIndex(System.Int32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenActorIndex.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenActorIndex.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenActorIndex.Invoke(System.Int32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorIndex(System.Int32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenActorIndex.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenActorName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorName(System.String,System.UInt16)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenActorName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorName(System.String,System.UInt16)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenActorName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenActorName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenActorName.Invoke(System.String,System.UInt16)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenActorName(System.String,System.UInt16)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenActorName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenQuickDesignBar">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenQuickDesignBar(System.Nullable{System.Boolean},System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenQuickDesignBar.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenQuickDesignBar(System.Nullable{System.Boolean},System.Guid)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenQuickDesignBar.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenQuickDesignBar.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenQuickDesignBar.Invoke(System.Nullable{System.Boolean},System.Guid)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenQuickDesignBar(System.Nullable{System.Boolean},System.Guid)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenQuickDesignBar.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenEquipmentBarIndex">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarIndex(System.Nullable{System.Boolean},System.Int32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenEquipmentBarIndex.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarIndex(System.Nullable{System.Boolean},System.Int32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenEquipmentBarIndex.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenEquipmentBarIndex.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenEquipmentBarIndex.Invoke(System.Nullable{System.Boolean},System.Int32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarIndex(System.Nullable{System.Boolean},System.Int32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenEquipmentBarIndex.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.OpenEquipmentBarName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarName(System.Nullable{System.Boolean},System.String,System.UInt16)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenEquipmentBarName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarName(System.Nullable{System.Boolean},System.String,System.UInt16)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.OpenEquipmentBarName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.OpenEquipmentBarName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenEquipmentBarName.Invoke(System.Nullable{System.Boolean},System.String,System.UInt16)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiPlugin.OpenEquipmentBarName(System.Nullable{System.Boolean},System.String,System.UInt16)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.OpenEquipmentBarName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiPlugin)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.Initialized">
+            <summary> Triggered when the Glamourer API is initialized and ready. </summary>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.Initialized.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.Initialized.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.Initialized.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.Initialized.Provider(Dalamud.Plugin.IDalamudPluginInterface)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.Disposed">
+            <summary> Triggered when the Glamourer API is fully disposed and unavailable. </summary>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.Disposed.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.Disposed.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.Disposed.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.Disposed.Provider(Dalamud.Plugin.IDalamudPluginInterface)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetState.Invoke(System.Int32,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetStateName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetStateName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetStateName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateName.Invoke(System.String,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetStateBase64">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateBase64.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetStateBase64.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetStateBase64.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateBase64.Invoke(System.Int32,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateBase64.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GetStateBase64Name">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64Name(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateBase64Name.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64Name(System.String,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GetStateBase64Name.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GetStateBase64Name.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateBase64Name.Invoke(System.String,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.GetStateBase64Name(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GetStateBase64Name.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ApplyState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ApplyState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ApplyState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyState.Invoke(Newtonsoft.Json.Linq.JObject,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyState.Invoke(System.String,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ApplyStateName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyStateName(System.Object,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyStateName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyStateName(System.Object,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ApplyStateName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ApplyStateName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyStateName.Invoke(Newtonsoft.Json.Linq.JObject,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyStateName.Invoke(System.String,System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ApplyState(System.Object,System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ApplyStateName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ReapplyState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ReapplyState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ReapplyState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ReapplyState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ReapplyState.Invoke(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ReapplyState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.ReapplyStateName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ReapplyStateName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.ReapplyStateName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.ReapplyStateName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ReapplyStateName.Invoke(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.ReapplyStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.ReapplyStateName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.RevertState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.RevertState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.RevertState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertState.Invoke(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertState(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.RevertStateName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertStateName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.RevertStateName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.RevertStateName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertStateName.Invoke(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertStateName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertStateName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.UnlockState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.UnlockState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.UnlockState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockState.Invoke(System.Int32,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockState(System.Int32,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.CanUnlock">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.CanUnlock(System.Int32,System.UInt32,System.Boolean@,System.Boolean@)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.CanUnlock.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.CanUnlock(System.Int32,System.UInt32,System.Boolean@,System.Boolean@)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.CanUnlock.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.CanUnlock.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.CanUnlock.Invoke(System.Int32,System.UInt32,System.Boolean@,System.Boolean@)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.CanUnlock(System.Int32,System.UInt32,System.Boolean@,System.Boolean@)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.CanUnlock.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.UnlockStateName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockStateName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.UnlockStateName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.UnlockStateName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockStateName.Invoke(System.String,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockStateName(System.String,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockStateName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.DeletePlayerState">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.DeletePlayerState(System.String,System.UInt16,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.DeletePlayerState.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.DeletePlayerState(System.String,System.UInt16,System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.DeletePlayerState.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.DeletePlayerState.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.DeletePlayerState.Invoke(System.String,System.UInt16,System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.DeletePlayerState(System.String,System.UInt16,System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.DeletePlayerState.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.UnlockAll">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockAll(System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockAll.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockAll(System.UInt32)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.UnlockAll.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.UnlockAll.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockAll.Invoke(System.UInt32)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.UnlockAll(System.UInt32)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.UnlockAll.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.RevertToAutomation">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomation(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertToAutomation.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomation(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.RevertToAutomation.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.RevertToAutomation.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertToAutomation.Invoke(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomation(System.Int32,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertToAutomation.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.RevertToAutomationName">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomationName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertToAutomationName.#ctor(Dalamud.Plugin.IDalamudPluginInterface)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomationName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.RevertToAutomationName.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.RevertToAutomationName.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertToAutomationName.Invoke(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)">
+            <inheritdoc cref="M:Glamourer.Api.Api.IGlamourerApiState.RevertToAutomationName(System.String,System.UInt32,Glamourer.Api.Enums.ApplyFlag)"/>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.RevertToAutomationName.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.AutoReloadGearChanged">
+            <inheritdoc cref="E:Glamourer.Api.Api.IGlamourerApiState.AutoReloadGearChanged" />
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.AutoReloadGearChanged.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.AutoReloadGearChanged.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AutoReloadGearChanged.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action{System.Boolean}[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.AutoReloadGearChanged.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.StateChanged">
+            <inheritdoc cref="E:Glamourer.Api.Api.IGlamourerApiState.StateChanged" />
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.StateChanged.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.StateChanged.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.StateChanged.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action{System.IntPtr}[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.StateChanged.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.StateChangedWithType">
+            <inheritdoc cref="E:Glamourer.Api.Api.IGlamourerApiState.StateChangedWithType" />
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.StateChangedWithType.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.StateChangedWithType.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.StateChangedWithType.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action{System.IntPtr,Glamourer.Api.Enums.StateChangeType}[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.StateChangedWithType.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.StateFinalized">
+            <inheritdoc cref="E:Glamourer.Api.Api.IGlamourerApiState.StateFinalized" />
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.StateFinalized.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.StateFinalized.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.StateFinalized.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action{System.IntPtr,Glamourer.Api.Enums.StateFinalizationType}[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.StateFinalized.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Glamourer.Api.IpcSubscribers.GPoseChanged">
+            <inheritdoc cref="E:Glamourer.Api.Api.IGlamourerApiState.GPoseChanged" />
+        </member>
+        <member name="F:Glamourer.Api.IpcSubscribers.GPoseChanged.Label">
+            <summary> The label. </summary>
+        </member>
+        <member name="P:Glamourer.Api.IpcSubscribers.GPoseChanged.LabelU8">
+            <summary> The label as a UTF8 string. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GPoseChanged.Subscriber(Dalamud.Plugin.IDalamudPluginInterface,System.Action{System.Boolean}[])">
+            <summary> Create a new event subscriber. </summary>
+        </member>
+        <member name="M:Glamourer.Api.IpcSubscribers.GPoseChanged.Provider(Dalamud.Plugin.IDalamudPluginInterface,Glamourer.Api.Api.IGlamourerApiState)">
+            <summary> Create a provider. </summary>
+        </member>
+        <member name="T:Luna.Generators.GenerateAritiesAttribute">
+            <summary> Mark a generic method to be duplicated up to <paramref cref="!:maximumArity"/> times. </summary>
+        </member>
+        <member name="P:Luna.Generators.GenerateAritiesAttribute.MaximumArity">
+            <Summary> The maximum arity up to which copies of this method are generated. </Summary>
+        </member>
+        <member name="P:Luna.Generators.GenerateAritiesAttribute.IncludeZeroArity">
+            <Summary> Whether to create a zero-arity version of the function, too. </Summary>
+        </member>
+        <member name="T:Luna.Generators.AssociatedEnumAttribute`1">
+            <summary> Add a method returning an associated enum value for this enum. Use with <see cref="T:Luna.Generators.AssociateAttribute`1"/>. </summary>
+            <typeparam name="T"> The type of the associated enum. </typeparam>
+            <param name="ForwardMethod"> The name of the method going from this enum to the associated one. Method is omitted if empty. Name is constructed from other type if null. </param>
+            <param name="BackwardMethod"> The name of the method going from the associated enum back to this one. Method is omitted if empty. Name is constructed from this type if null. </param>
+            <param name="ForwardDefaultValue"> The default value used for unknown or omitted values in the forward method. </param>
+            <param name="BackwardDefaultValue"> The default value used for unknown or omitted values in the backward method. If this is <c>null</c> <c>default</c> is used. </param>
+            <param name="Namespace"> The namespace to put the extension class into. If this is null, the namespace of the enum will be used. </param>
+            <param name="Class"> The name of the static class containing the extension methods. If this is null, <c>[EnumName]Extensions</c> will be used. </param>
+        </member>
+        <member name="M:Luna.Generators.AssociatedEnumAttribute`1.#ctor(System.String,System.String,`0,System.Object,System.String,System.String)">
+            <summary> Add a method returning an associated enum value for this enum. Use with <see cref="T:Luna.Generators.AssociateAttribute`1"/>. </summary>
+            <typeparam name="T"> The type of the associated enum. </typeparam>
+            <param name="ForwardMethod"> The name of the method going from this enum to the associated one. Method is omitted if empty. Name is constructed from other type if null. </param>
+            <param name="BackwardMethod"> The name of the method going from the associated enum back to this one. Method is omitted if empty. Name is constructed from this type if null. </param>
+            <param name="ForwardDefaultValue"> The default value used for unknown or omitted values in the forward method. </param>
+            <param name="BackwardDefaultValue"> The default value used for unknown or omitted values in the backward method. If this is <c>null</c> <c>default</c> is used. </param>
+            <param name="Namespace"> The namespace to put the extension class into. If this is null, the namespace of the enum will be used. </param>
+            <param name="Class"> The name of the static class containing the extension methods. If this is null, <c>[EnumName]Extensions</c> will be used. </param>
+        </member>
+        <member name="T:Luna.Generators.AssociateAttribute`1">
+            <summary> The name to provide when <see cref="T:Luna.Generators.NamedEnumAttribute"/> is used for this enum. </summary>
+            <typeparam name="T"> The type of the associated enum. </typeparam>
+            <param name="Value"> The associated value. If this is null, the name of the attributed value itself is used. </param>
+            <param name="Associate"> Whether to associate this value from the enum or omit it and treat it as undefined. </param>
+            <param name="DefaultName"> Whether to take the name from the attributed enum value, ignoring the provided value. </param>
+            <remarks> This is only intended for enum values. If this is omitted, the name of the value itself is used. </remarks>
+        </member>
+        <member name="M:Luna.Generators.AssociateAttribute`1.#ctor(`0,System.Boolean,System.Boolean)">
+            <summary> The name to provide when <see cref="T:Luna.Generators.NamedEnumAttribute"/> is used for this enum. </summary>
+            <typeparam name="T"> The type of the associated enum. </typeparam>
+            <param name="Value"> The associated value. If this is null, the name of the attributed value itself is used. </param>
+            <param name="Associate"> Whether to associate this value from the enum or omit it and treat it as undefined. </param>
+            <param name="DefaultName"> Whether to take the name from the attributed enum value, ignoring the provided value. </param>
+            <remarks> This is only intended for enum values. If this is omitted, the name of the value itself is used. </remarks>
+        </member>
+        <member name="T:Luna.Generators.ConfigPropertyAttribute">
+            <summary> Mark a field as a config property so that it invokes a save method and an event on changes. </summary>
+        </member>
+        <member name="P:Luna.Generators.ConfigPropertyAttribute.PropertyName">
+            <Summary> The name of the generated property. If left null, the capitalized name of the field without leading underscore will be used. </Summary>
+        </member>
+        <member name="P:Luna.Generators.ConfigPropertyAttribute.EventName">
+            <Summary> An optional name for an event invoked after the property is changed. If left null, the event is omitted. </Summary>
+        </member>
+        <member name="P:Luna.Generators.ConfigPropertyAttribute.SaveMethodName">
+            <Summary> The name of the save method to invoke on changes. If left null, "Save" will be used. </Summary>
+        </member>
+        <member name="P:Luna.Generators.ConfigPropertyAttribute.SkipSave">
+            <Summary> Whether to skip calling the save method entirely. </Summary>
+        </member>
+        <member name="T:Luna.Generators.AdapterMethodAttribute">
+            <summary> Mark a method to be exposed through <see cref="T:Dalamud.Plugin.Ipc.IIdDataShareAdapter"/>. </summary>
+        </member>
+        <member name="P:Luna.Generators.AdapterMethodAttribute.MethodId">
+            <Summary> The unique ID of the invocation this method shall be associated with. This can either be an integer or an integer-based enum value. </Summary>
+        </member>
+        <member name="P:Luna.Generators.AdapterMethodAttribute.DisposeOnFailure">
+            <Summary> Whether to dispose the created object if it is not assignable to the target type. </Summary>
+        </member>
+        <member name="P:Luna.Generators.AdapterMethodAttribute.AlwaysAlive">
+            <Summary> Skip checking whether the adapter is still alive before invoking this method. </Summary>
+        </member>
+        <member name="P:Luna.Generators.AdapterMethodAttribute.SubscribeEvent">
+            <Summary> The name of an action to invoke when this event gets its first subscriber. </Summary>
+        </member>
+        <member name="P:Luna.Generators.AdapterMethodAttribute.UnsubscribeEvent">
+            <Summary> The name of an action to invoke when this event loses its last subscriber. </Summary>
+        </member>
+        <member name="T:Luna.Generators.GeneratedIpcSubscriberAttribute">
+            <summary> Instructs Luna's source generator to generate an implementation of the returned type that performs Dalamud inter-plugin calls. </summary>
+            <remarks>
+            Use with <see cref="T:Luna.Generators.IpcAttribute"/> and <see cref="T:Luna.Generators.EraseTypeAttribute"/>.<para />
+            Methods marked with this attribute must be static, partial, take a single <see cref="T:Dalamud.Plugin.IDalamudPluginInterface"/> parameter, and return an interface or an abstract class describing the desired IPC contract.
+            </remarks>
+        </member>
+        <member name="P:Luna.Generators.GeneratedIpcSubscriberAttribute.LazySubscribers">
+            <summary> Whether the underlying IPC subscribers shall be initialized lazily on first call, instead of eagerly on construction. </summary>
+        </member>
+        <member name="T:Luna.Generators.GeneratedIpcProviderAttribute">
+            <summary> Instructs Luna's source generator to generate a Dalamud inter-plugin call provider that calls a given implementation. </summary>
+            <remarks>
+            Use with <see cref="T:Luna.Generators.IpcAttribute"/> and <see cref="T:Luna.Generators.EraseTypeAttribute"/>.<para />
+            Methods marked with this attribute must be static, partial, take two parameters (a <see cref="T:Dalamud.Plugin.IDalamudPluginInterface"/> and an implementation of the desired IPC contract, in this order), and return an <see cref="T:System.IDisposable"/>.
+            </remarks>
+        </member>
+        <member name="T:Luna.Generators.IpcAttribute">
+            <summary> Declares the marked method or event as part of the IPC contract. </summary>
+            <param name="name"> The name of the IPC corresponding to the marked method or event. </param>
+            <remarks> This cannot be applied to properties themselves, but can be applied to their getters or setters. </remarks>
+        </member>
+        <member name="M:Luna.Generators.IpcAttribute.#ctor(System.String)">
+            <summary> Declares the marked method or event as part of the IPC contract. </summary>
+            <param name="name"> The name of the IPC corresponding to the marked method or event. </param>
+            <remarks> This cannot be applied to properties themselves, but can be applied to their getters or setters. </remarks>
+        </member>
+        <member name="P:Luna.Generators.IpcAttribute.Name">
+            <summary> The name of the IPC corresponding to the marked method or event. </summary>
+        </member>
+        <member name="T:Luna.Generators.EraseTypeAttribute">
+            <summary> Erases the custom type of the marked parameter or return value at the IPC level, replacing it by the best matching shared type the generator can determine. Not currently supported on events. </summary>
+            <remarks> Enums and strong types (see <see cref="T:Luna.Generators.StrongTypeAttribute`1"/>) will be replaced by their underlying type. If no better match can be made, types will be replaced by <see cref="T:System.Object"/>. </remarks>
+        </member>
+        <member name="P:Luna.Generators.EraseTypeAttribute.Marshal">
+            <summary> A method to use, instead of a cast, to marshal objects of custom types into objects of shared types. </summary>
+            <remarks>
+            Only pass a method name to use a static method from the custom type.<para />
+            Prefix with a <c>.</c> to use a member expression.<para />
+            Pass a type and a method (<c>Type.Method</c>) to use a static method from the given type.
+            </remarks>
+        </member>
+        <member name="P:Luna.Generators.EraseTypeAttribute.MarshalBack">
+            <summary> A method to use, instead of a cast, to marshal objects of shared types into objects of custom types. </summary>
+            <remarks>
+            Only pass a method name to use a static method from the custom type.<para />
+            Prefix with a <c>.</c> to use a member expression.<para />
+            Pass a type and a method (<c>Type.Method</c>) to use a static method from the given type.<para />
+            Pass <c>new</c> to use a constructor of the custom type that takes a single parameter.
+            </remarks>
+        </member>
+        <member name="T:Luna.Generators.EraseTypeAttribute`1">
+            <summary> Erases the custom type of the marked parameter or return value at the IPC level, replacing it by the given (preferably shared) type. </summary>
+            <typeparam name="T"> The type to use at the IPC level. </typeparam>
+        </member>
+        <member name="P:Luna.Generators.EraseTypeAttribute`1.Marshal">
+            <summary> A method to use, instead of a cast, to marshal objects of custom types into objects of shared types. </summary>
+            <remarks>
+            Only pass a method name to use a static method from the custom type.<para />
+            Prefix with a <c>.</c> to use a member expression.<para />
+            Pass a type and a method (<c>Type.Method</c>) to use a static method from the given type.
+            </remarks>
+        </member>
+        <member name="P:Luna.Generators.EraseTypeAttribute`1.MarshalBack">
+            <summary> A method to use, instead of a cast, to marshal objects of shared types into objects of custom types. </summary>
+            <remarks>
+            Only pass a method name to use a static method from the custom type.<para />
+            Prefix with a <c>.</c> to use a member expression.<para />
+            Pass a type and a method (<c>Type.Method</c>) to use a static method from the given type.<para />
+            Pass <c>new</c> to use a constructor of the custom type that takes a single parameter.
+            </remarks>
+        </member>
+        <member name="T:Luna.Generators.ProviderIpcContextAttribute">
+            <summary> Instructs Luna's source generator to pass the Dalamud IPC context into this parameter on the provider side, and to ignore it on the subscriber side. </summary>
+            <remarks>
+            Use with <see cref="T:Luna.Generators.IpcAttribute"/>.<para />
+            Parameters marked with this attribute must be of type <see cref="T:Dalamud.Plugin.Ipc.IpcContext"/>, nullable, and have an explicit <c>null</c> default value.<para />
+            All parameters marked with this attribute or ones of the same family must be at the end of the method signature. They also are not part of the signature of the actual IPC.
+            </remarks>
+        </member>
+        <member name="T:Luna.Generators.NamedEnumAttribute">
+            <summary> Add a method returning names in UTF8 and UTF16 to the enum. Use with <see cref="T:Luna.Generators.NameAttribute"/>. </summary>
+            <param name="Method"> The name of the UTF16 method provided. The UTF8 version has 'U8' appended to this name, if also provided. </param>
+            <param name="Utf8"> Whether to provide a UTF8 version of the method. </param>
+            <param name="Utf16"> Whether to provide a UTF16 version of the method. </param>
+            <param name="Unknown"> The name to provide for omitted or undefined values of the enum. </param>
+            <param name="Namespace"> The namespace to put the extension class into. If this is null, the namespace of the enum will be used. </param>
+            <param name="Class"> The name of the static class containing the extension methods. If this is null, <c>[EnumName]Extensions</c> will be used. </param>
+        </member>
+        <member name="M:Luna.Generators.NamedEnumAttribute.#ctor(System.String,System.Boolean,System.Boolean,System.String,System.String,System.String)">
+            <summary> Add a method returning names in UTF8 and UTF16 to the enum. Use with <see cref="T:Luna.Generators.NameAttribute"/>. </summary>
+            <param name="Method"> The name of the UTF16 method provided. The UTF8 version has 'U8' appended to this name, if also provided. </param>
+            <param name="Utf8"> Whether to provide a UTF8 version of the method. </param>
+            <param name="Utf16"> Whether to provide a UTF16 version of the method. </param>
+            <param name="Unknown"> The name to provide for omitted or undefined values of the enum. </param>
+            <param name="Namespace"> The namespace to put the extension class into. If this is null, the namespace of the enum will be used. </param>
+            <param name="Class"> The name of the static class containing the extension methods. If this is null, <c>[EnumName]Extensions</c> will be used. </param>
+        </member>
+        <member name="T:Luna.Generators.NameAttribute">
+            <summary> The name to provide when <see cref="T:Luna.Generators.NamedEnumAttribute"/> is used for this enum. </summary>
+            <param name="Name"> The name to provide. If this is null, the name of the value itself is used. </param>
+            <param name="Omit"> Whether to omit this value from the enum and treat it as undefined. </param>
+            <remarks> This is only intended for enum values. If this is omitted, the name of the value itself is used. </remarks>
+        </member>
+        <member name="M:Luna.Generators.NameAttribute.#ctor(System.String,System.Boolean)">
+            <summary> The name to provide when <see cref="T:Luna.Generators.NamedEnumAttribute"/> is used for this enum. </summary>
+            <param name="Name"> The name to provide. If this is null, the name of the value itself is used. </param>
+            <param name="Omit"> Whether to omit this value from the enum and treat it as undefined. </param>
+            <remarks> This is only intended for enum values. If this is omitted, the name of the value itself is used. </remarks>
+        </member>
+        <member name="T:Luna.Generators.StrongTypeFlag">
+            <summary> Flags that control which functionality this strong type should implement. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.EquatableSelf">
+            <summary> Whether the strong type is equatable to itself, including equality operators. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.EquatableBase">
+            <summary> Whether the strong type is equatable to its base type, including equality operators. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.ComparableSelf">
+            <summary> Whether the strong type is comparable to itself, including comparison operators, also implies <see cref="F:Luna.Generators.StrongTypeFlag.EquatableSelf"/>. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.ComparableBase">
+            <summary> Whether the strong type is comparable to its base type, including comparison operators, also implies <see cref="F:Luna.Generators.StrongTypeFlag.EquatableBase"/>. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.Incrementable">
+            <summary> Whether the strong type supports increment operators (++). </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.Decrementable">
+            <summary> Whether the strong type supports decrement operators (--). </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.AdditionSelf">
+            <summary> Whether the strong type supports addition with itself. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.AdditionBase">
+            <summary> Whether the strong type supports addition with its base type (in both directions). </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.SubtractionSelf">
+            <summary> Whether the strong type supports subtraction with itself (with itself as a return type). </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.SubtractionBase">
+            <summary> Whether the strong type supports subtraction with its base type (with itself as a return type, only one direction). </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.ImplicitConversionFromBase">
+            <summary> Whether the strong type can be implicitly converted from its base type. Otherwise it will still support explicit conversion. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.ExplicitConversionToBase">
+            <summary> Whether the strong type can be explicitly converted back to its base type. Ignored if <see cref="F:Luna.Generators.StrongTypeFlag.ImplicitConversionToBase"/> is set. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.ImplicitConversionToBase">
+            <summary> Whether the strong type can be implicitly converted back to its base type. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.NewtonsoftConverter">
+            <summary> Whether the strong type contains and applies a Newtonsoft.Json Converter. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.SystemConverter">
+            <summary> Whether the strong type contains and applies a System.Text.Json Converter. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.HasZero">
+            <summary> Whether the strong type contains a Zero entry. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.HasOne">
+            <summary> Whether the strong type contains a One entry. </summary>
+        </member>
+        <member name="F:Luna.Generators.StrongTypeFlag.Default">
+            <summary> The default functionality for a basic type. </summary>
+        </member>
+        <member name="T:Luna.Generators.StrongTypeAttribute`1">
+            <summary> Create a strongly typed ID type struct. </summary>
+        </member>
+        <member name="M:Luna.Generators.StrongTypeAttribute`1.#ctor(System.String,Luna.Generators.StrongTypeFlag)">
+            <summary> Create a strongly typed ID type struct. </summary>
+        </member>
+        <member name="T:Luna.Generators.TooltipEnumAttribute">
+            <summary> Add a method returning tooltips in UTF8 or UTF16 to the enum. Use with <see cref="T:Luna.Generators.TooltipAttribute"/>. </summary>
+            <param name="Method"> The name of the method provided. </param>
+            <param name="Utf16"> Whether to provide a UTF16 version of the method instead of the default UTF8 version. </param>
+            <param name="Unknown"> The text to provide for omitted or undefined values of the enum. </param>
+            <param name="Namespace"> The namespace to put the extension class into. If this is null, the namespace of the enum will be used. </param>
+            <param name="Class"> The name of the static class containing the extension methods. If this is null, <c>[EnumName]Extensions</c> will be used. </param>
+        </member>
+        <member name="M:Luna.Generators.TooltipEnumAttribute.#ctor(System.String,System.Boolean,System.String,System.String,System.String)">
+            <summary> Add a method returning tooltips in UTF8 or UTF16 to the enum. Use with <see cref="T:Luna.Generators.TooltipAttribute"/>. </summary>
+            <param name="Method"> The name of the method provided. </param>
+            <param name="Utf16"> Whether to provide a UTF16 version of the method instead of the default UTF8 version. </param>
+            <param name="Unknown"> The text to provide for omitted or undefined values of the enum. </param>
+            <param name="Namespace"> The namespace to put the extension class into. If this is null, the namespace of the enum will be used. </param>
+            <param name="Class"> The name of the static class containing the extension methods. If this is null, <c>[EnumName]Extensions</c> will be used. </param>
+        </member>
+        <member name="T:Luna.Generators.TooltipAttribute">
+            <summary> The tooltip to provide when <see cref="T:Luna.Generators.TooltipEnumAttribute"/> is used for this enum. </summary>
+            <param name="Tooltip"> The tooltip to provide. If this is null, an empty string is used. </param>
+            <param name="Omit"> Whether to omit this value from the enum and treat it as undefined. </param>
+            <remarks> This is only intended for enum values. If this is omitted, the name of the value itself is used. </remarks>
+        </member>
+        <member name="M:Luna.Generators.TooltipAttribute.#ctor(System.String,System.Boolean)">
+            <summary> The tooltip to provide when <see cref="T:Luna.Generators.TooltipEnumAttribute"/> is used for this enum. </summary>
+            <param name="Tooltip"> The tooltip to provide. If this is null, an empty string is used. </param>
+            <param name="Omit"> Whether to omit this value from the enum and treat it as undefined. </param>
+            <remarks> This is only intended for enum values. If this is omitted, the name of the value itself is used. </remarks>
+        </member>
+    </members>
+</doc>

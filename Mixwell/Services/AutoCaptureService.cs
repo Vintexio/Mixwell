@@ -70,22 +70,45 @@ public sealed class AutoCaptureService : IDisposable
     private DateTime _restoreJobDeadlineUtc;
     private int _weaponDrawAttempts;
     private int _skippedCount;
+    private string? _tempBaseBodyDir;
+    private bool _tempBaseBodyPrevEnabled;
+    private int _tempBaseBodyPrevPriority;
 
-    // 单独试穿状态
-    public string? ActiveTryOnModDir { get; private set; }
-    private string? _tryOnSavedGlamourer;
-    private bool _tryOnPrevEnabled;
-    private int _tryOnPrevPriority;
-    private ModEntry? _pendingTryOnEquipMod;
-    private DateTime _pendingTryOnEquipAtUtc;
+    // 拍图结束后的延迟还原回调（防止 Penumbra Redraw 后被 Glamourer AutoDesigns 覆盖）
     private string? _pendingRestoreGlamourer;
     private DateTime _pendingRestoreAtUtc;
 
     public bool IsRunning => _phase != Phase.Idle;
     public bool HideUiForCapture => _phase == Phase.WaitRedraw || _phase == Phase.TriggerDrawWeapon || _phase == Phase.WaitWeaponDrawn || _phase == Phase.CaptureFrame;
+    /// <summary>是否处于正在抓帧瞬间（悬浮迷你进度条须在此时刻自动避让隐藏）。</summary>
+    public bool IsCapturingFrame => _phase == Phase.CaptureFrame;
+    public string CurrentModDisplayName => _currentMod?.DisplayName ?? string.Empty;
+    public DateTime BatchStartedAtUtc { get; private set; }
     public int CompletedCount { get; private set; }
     public int TotalCount { get; private set; }
     public string StatusText { get; private set; } = "空闲";
+
+    /// <summary>根据已完成平均耗时估算剩余秒数（仅批量连拍且 TotalCount > 1 时提供）。</summary>
+    public double? EstimatedRemainingSeconds
+    {
+        get
+        {
+            if (!IsRunning || _isSingleCapture || TotalCount <= 1) return null;
+            int remaining = Math.Max(0, TotalCount - CompletedCount);
+            if (remaining == 0) return 0;
+            double perItemSec;
+            if (CompletedCount > 0 && BatchStartedAtUtc != default)
+            {
+                double elapsed = (DateTime.UtcNow - BatchStartedAtUtc).TotalSeconds;
+                perItemSec = Math.Clamp(elapsed / CompletedCount, 0.6, 30.0);
+            }
+            else
+            {
+                perItemSec = Math.Clamp((_config.CaptureRedrawDelayMs + 700) / 1000.0, 1.0, 15.0);
+            }
+            return remaining * perItemSec;
+        }
+    }
 
     public AutoCaptureService(
         Configuration config,
@@ -109,51 +132,8 @@ public sealed class AutoCaptureService : IDisposable
         _objectTable = objectTable;
     }
 
-    public bool StartTryOn(ModEntry mod, out string feedback)
-    {
-        if (IsRunning)
-        {
-            feedback = "批量拍图正在运行中，请先暂停后再试穿。";
-            return false;
-        }
-
-        if (ActiveTryOnModDir != null)
-            EndTryOn();
-
-        var colId = _indexService.CurrentCollectionId;
-        if (colId == Guid.Empty)
-        {
-            feedback = "Penumbra 未连接，无法试穿。";
-            return false;
-        }
-
-        _tryOnSavedGlamourer = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
-        _tryOnPrevEnabled = mod.IsEnabled;
-        _tryOnPrevPriority = mod.Priority;
-
-        bool enOk = _modSource.TrySetModEnabled(colId, mod.DirectoryName, true);
-        bool prOk = _modSource.TrySetModPriority(colId, mod.DirectoryName, 99999);
-
-        // 先触发 Penumbra 重绘，加载新启用的 Mod 文件（同时让 Glamourer 自动设计先跑完）
-        _modSource.RedrawSelf();
-
-        // 立刻穿一次，并在重绘完成（450ms）后再补穿一次，防止 Glamourer EnableAutoDesigns 覆盖试穿装备
-        var applied = ApplyModAppearance(mod);
-        _pendingTryOnEquipMod = mod;
-        _pendingTryOnEquipAtUtc = DateTime.UtcNow.AddMilliseconds(450);
-        _pendingRestoreGlamourer = null;
-
-        ActiveTryOnModDir = mod.DirectoryName;
-        var itemSummary = string.Join(", ", mod.VanillaItems.Select(v => $"{v.Name}(ID={v.ItemId},Slot={v.EquipSlotCategory})"));
-        _log.Information($"[Mixwell] StartTryOn: {mod.DirectoryName} | col={colId} enOk={enOk} prOk={prOk} equipped={applied.Equipped}/{mod.VanillaItems.Count} hairTarget={applied.HairTargetId} hairApplied={applied.HairApplied} | items=[{itemSummary}]");
-        feedback = _appearance.IsAvailable
-            ? $"试穿中：已顶置启用「{mod.DisplayName}」并用 Glamourer {DescribeApplyResult(applied)}。"
-            : $"试穿中：已顶置启用「{mod.DisplayName}」（未检测到 Glamourer，请手动穿戴对应原装）。";
-        return true;
-    }
-
     /// <summary>
-    /// 通过 Glamourer 应用试穿外观：穿戴全部原版装备，并切换到该 Mod 替换的发型（取第一个发型编号）。
+    /// 通过 Glamourer 应用拍图外观：穿戴全部原版装备，并切换到该 Mod 替换的发型（取第一个发型编号）。
     /// </summary>
     private AppearanceApplyResult ApplyModAppearance(ModEntry mod)
     {
@@ -189,69 +169,9 @@ public sealed class AutoCaptureService : IDisposable
         return 0;
     }
 
-    private static string DescribeApplyResult(AppearanceApplyResult result)
-    {
-        var parts = new List<string>();
-        if (result.Equipped > 0)
-            parts.Add($"穿戴 {result.Equipped} 件原版装备");
-        if (result.HairTargetId > 0)
-            parts.Add(result.HairApplied ? $"切换发型 #{result.HairTargetId}" : $"切换发型 #{result.HairTargetId} 失败（详见日志）");
-        return parts.Count > 0 ? string.Join(" + ", parts) : "未找到可穿戴的原版装备或发型";
-    }
-
-    public void EndTryOn()
-    {
-        if (ActiveTryOnModDir == null) return;
-
-        var colId = _indexService.CurrentCollectionId;
-        if (colId != Guid.Empty)
-        {
-            _modSource.TrySetModEnabled(colId, ActiveTryOnModDir, _tryOnPrevEnabled);
-            _modSource.TrySetModPriority(colId, ActiveTryOnModDir, _tryOnPrevPriority);
-        }
-
-        _modSource.RedrawSelf();
-
-        if (!string.IsNullOrEmpty(_tryOnSavedGlamourer))
-        {
-            _appearance.ApplyPlayerStateBase64(_tryOnSavedGlamourer);
-            _pendingRestoreGlamourer = _tryOnSavedGlamourer;
-            _pendingRestoreAtUtc = DateTime.UtcNow.AddMilliseconds(450);
-        }
-
-        _pendingTryOnEquipMod = null;
-        ActiveTryOnModDir = null;
-        _tryOnSavedGlamourer = null;
-    }
-
-    /// <summary>
-    /// 整套换装接管前的原子交接：取回真实的原穿搭外观并恢复试穿前 Mod 状态，不再安排延迟补穿，
-    /// 避免旧试穿回调在 450ms 后覆盖新套装。调用方负责随后 Redraw 和一次性应用目标外观。
-    /// </summary>
-    public string? SuspendTryOnForPreset()
-    {
-        if (ActiveTryOnModDir == null)
-            return _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
-
-        var original = _tryOnSavedGlamourer;
-        var colId = _indexService.CurrentCollectionId;
-        if (colId != Guid.Empty)
-        {
-            _modSource.TrySetModEnabled(colId, ActiveTryOnModDir, _tryOnPrevEnabled);
-            _modSource.TrySetModPriority(colId, ActiveTryOnModDir, _tryOnPrevPriority);
-        }
-        CancelPendingAppearanceCallbacks();
-        ActiveTryOnModDir = null;
-        _tryOnSavedGlamourer = null;
-        if (string.IsNullOrWhiteSpace(original) && _appearance.IsAvailable)
-            original = _appearance.CapturePlayerStateBase64();
-        return original;
-    }
-
-    /// <summary>取消仅属于散件试穿的延迟回调，不影响当前批量拍图状态机。</summary>
+    /// <summary>取消拍图收尾残留的延迟还原回调，不影响当前正在运行的拍图队列。</summary>
     public void CancelPendingAppearanceCallbacks()
     {
-        _pendingTryOnEquipMod = null;
         _pendingRestoreGlamourer = null;
         _pendingRestoreAtUtc = default;
     }
@@ -367,7 +287,11 @@ public sealed class AutoCaptureService : IDisposable
     /// - 否则自动穿上该 Mod 拍完后保留试穿状态，方便调整角度重拍（随时可点「结束试穿」还原）。
     /// - scope 非空时把封面记到对应部位标签（不覆盖全身封面）；武器会先拔刀再拍；可选隐藏 HUD 并在拍完恢复。
     /// </summary>
-    public bool StartSingleCapture(ModEntry mod, out string feedback, WardrobeApplyScope? scope = null)
+    /// <summary>
+    /// 单张封面抓拍：统一使用冲突避让优先级（不再硬编码 99999），不维护独立双轨试穿状态；
+    /// 若调用方已在衣橱试穿该 Mod（alreadyWearing=true），直接隐藏界面等待 120ms 抓拍，不改动当前穿搭。
+    /// </summary>
+    public bool StartSingleCapture(ModEntry mod, out string feedback, WardrobeApplyScope? scope = null, bool alreadyWearing = false)
     {
         if (IsRunning)
         {
@@ -381,20 +305,18 @@ public sealed class AutoCaptureService : IDisposable
             return false;
         }
 
-        bool alreadyWearing = string.Equals(ActiveTryOnModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase);
-
-        // 清除任何残留的延迟回调，防止拍图过程中被旧定时器覆盖
-        _pendingTryOnEquipMod = null;
         _pendingRestoreGlamourer = null;
 
         _queue.Clear();
         _queue.Enqueue(new CaptureWork(mod, 0));
         CompletedCount = 0;
         TotalCount = 1;
+        BatchStartedAtUtc = DateTime.UtcNow;
         _skippedCount = 0;
         _cancelRequested = false;
         _isSingleCapture = true;
         _singleCaptureAlreadyWearing = alreadyWearing;
+        _savedGlamourerBase64 = alreadyWearing ? null : (_appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null);
         _batchScope = scope;
         _batchSlotTag = SlotTagForScope(scope);
         _currentTargetJobId = 0;
@@ -416,21 +338,8 @@ public sealed class AutoCaptureService : IDisposable
             return true;
         }
 
-        // 还没穿这件衣服：如果之前在试穿别的 Mod，先同步清理旧 Mod（不设延迟还原定时器）
-        if (ActiveTryOnModDir != null)
-        {
-            var colId = _indexService.CurrentCollectionId;
-            _modSource.TrySetModEnabled(colId, ActiveTryOnModDir, _tryOnPrevEnabled);
-            _modSource.TrySetModPriority(colId, ActiveTryOnModDir, _tryOnPrevPriority);
-            ActiveTryOnModDir = null;
-        }
-        else
-        {
-            _tryOnSavedGlamourer = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
-        }
-
         _phase = Phase.ApplyNextMod;
-        StatusText = $"正在试穿并拍摄「{mod.DisplayName}」...";
+        StatusText = $"正在自动试穿并拍摄「{mod.DisplayName}」...";
         feedback = StatusText;
         return true;
     }
@@ -464,23 +373,7 @@ public sealed class AutoCaptureService : IDisposable
             return false;
         }
 
-        // 如果当前在试穿某个 Mod，先恢复其 Penumbra 状态并沿用试穿前保存的原始外观快照（严禁留下延迟还原定时器！）
-        string? baselineGlamourer;
-        if (ActiveTryOnModDir != null)
-        {
-            var colId = _indexService.CurrentCollectionId;
-            _modSource.TrySetModEnabled(colId, ActiveTryOnModDir, _tryOnPrevEnabled);
-            _modSource.TrySetModPriority(colId, ActiveTryOnModDir, _tryOnPrevPriority);
-            baselineGlamourer = _tryOnSavedGlamourer;
-            ActiveTryOnModDir = null;
-            _tryOnSavedGlamourer = null;
-        }
-        else
-        {
-            baselineGlamourer = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
-        }
-
-        _pendingTryOnEquipMod = null;
+        var baselineGlamourer = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
         _pendingRestoreGlamourer = null;
 
         _queue.Clear();
@@ -489,6 +382,7 @@ public sealed class AutoCaptureService : IDisposable
 
         CompletedCount = 0;
         TotalCount = targets.Count;
+        BatchStartedAtUtc = DateTime.UtcNow;
         _skippedCount = 0;
         _cancelRequested = false;
         _isSingleCapture = false;
@@ -528,13 +422,107 @@ public sealed class AutoCaptureService : IDisposable
         _currentPrevPriority = _currentMod.Priority;
 
         StatusText = $"[{CompletedCount + 1}/{TotalCount}] 正在试穿：{_currentMod.DisplayName}";
+        EnsureTempBaseBodyForCapture(colId, _currentMod);
         _modSource.TrySetModEnabled(colId, _currentMod.DirectoryName, true);
-        _modSource.TrySetModPriority(colId, _currentMod.DirectoryName, 99999);
+        _modSource.TrySetModPriority(colId, _currentMod.DirectoryName, ComputeCapturePriority(_currentMod));
 
         // 先重绘让 Penumbra 加载新启用的 Mod，再在重绘后调用 Glamourer 穿装备避免被 AutoDesigns 覆盖
         _modSource.RedrawSelf();
         _waitUntilUtc = DateTime.UtcNow.AddMilliseconds(400);
         _phase = Phase.WaitBeforeEquip;
+    }
+
+    private int ComputeCapturePriority(ModEntry mod)
+    {
+        int basePriority = mod.Priority;
+        int maxConflict = int.MinValue;
+        try
+        {
+            var all = _indexService.GetAllEntriesSnapshot();
+            if (all != null)
+            {
+                var conflictSet = mod.ConflictingModDirs != null
+                    ? new HashSet<string>(mod.ConflictingModDirs, StringComparer.OrdinalIgnoreCase)
+                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var itemIds = mod.VanillaItems != null
+                    ? mod.VanillaItems.Where(i => i != null && i.ItemId != 0).Select(i => i.ItemId).ToHashSet()
+                    : new HashSet<ulong>();
+
+                foreach (var other in all)
+                {
+                    if (other == null || string.IsNullOrWhiteSpace(other.DirectoryName)) continue;
+                    if (string.Equals(other.DirectoryName, mod.DirectoryName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!other.IsEnabled) continue;
+
+                    bool isConflict = conflictSet.Contains(other.DirectoryName)
+                        || (itemIds.Count > 0 && other.VanillaItems != null && other.VanillaItems.Any(i => i != null && itemIds.Contains(i.ItemId)));
+                    if (isConflict && other.Priority > maxConflict)
+                        maxConflict = other.Priority;
+                }
+            }
+        }
+        catch { }
+        return maxConflict != int.MinValue && maxConflict >= basePriority ? maxConflict + 1 : basePriority;
+    }
+
+    private void EnsureTempBaseBodyForCapture(Guid colId, ModEntry mod)
+    {
+        RestoreTempBaseBodyForCapture(colId);
+        if (mod.IsBaseBodyMod) return;
+        var reqFamily = mod.BodyFamily;
+        if (string.IsNullOrWhiteSpace(reqFamily)
+            || string.Equals(reqFamily, "Unknown", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reqFamily, "Universal", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var all = _indexService.GetAllEntriesSnapshot();
+        if (all == null || all.Count == 0) return;
+
+        bool alreadyActive = all.Any(m => m is { IsEnabled: true, IsBaseBodyMod: true }
+            && string.Equals(m.BodyFamily, reqFamily, StringComparison.OrdinalIgnoreCase));
+        if (alreadyActive) return;
+
+        var candidate = all
+            .Where(m => m is { IsBaseBodyMod: true }
+                && string.Equals(m.BodyFamily, reqFamily, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.Priority)
+            .FirstOrDefault();
+        if (candidate == null || string.IsNullOrWhiteSpace(candidate.DirectoryName)) return;
+
+        _tempBaseBodyDir = candidate.DirectoryName;
+        _tempBaseBodyPrevEnabled = candidate.IsEnabled;
+        _tempBaseBodyPrevPriority = candidate.Priority;
+        _modSource.TrySetModEnabled(colId, candidate.DirectoryName, true);
+        _modSource.TrySetModPriority(colId, candidate.DirectoryName, ComputeCapturePriority(candidate));
+    }
+
+    private void RestoreTempBaseBodyForCapture(Guid colId)
+    {
+        if (string.IsNullOrWhiteSpace(_tempBaseBodyDir)) return;
+        if (colId != Guid.Empty)
+        {
+            _modSource.TrySetModEnabled(colId, _tempBaseBodyDir, _tempBaseBodyPrevEnabled);
+            _modSource.TrySetModPriority(colId, _tempBaseBodyDir, _tempBaseBodyPrevPriority);
+        }
+        _tempBaseBodyDir = null;
+    }
+
+    private void HideUnrelatedSlotsForScope(WardrobeApplyScope scope)
+    {
+        if (!_appearance.IsAvailable) return;
+        EquipSlot[] toHide = scope switch
+        {
+            WardrobeApplyScope.Head => new[] { EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet, EquipSlot.Neck, EquipSlot.Ears, EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger },
+            WardrobeApplyScope.Body => new[] { EquipSlot.Head, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet, EquipSlot.Neck, EquipSlot.Ears, EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger },
+            WardrobeApplyScope.Hands => new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Legs, EquipSlot.Feet, EquipSlot.Neck, EquipSlot.Ears, EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger },
+            WardrobeApplyScope.Legs => new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Hands, EquipSlot.Feet, EquipSlot.Neck, EquipSlot.Ears, EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger },
+            WardrobeApplyScope.Feet => new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Neck, EquipSlot.Ears, EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger },
+            WardrobeApplyScope.Accessories => new[] { EquipSlot.Head, EquipSlot.Body, EquipSlot.Hands, EquipSlot.Legs, EquipSlot.Feet },
+            WardrobeApplyScope.Hair => new[] { EquipSlot.Head },
+            _ => Array.Empty<EquipSlot>(),
+        };
+        foreach (var slot in toHide)
+            _appearance.TryHideEquipmentSlot(slot);
     }
 
     /// <summary>跳过当前条目（切职失败/超时等），继续队列里的下一个；不触碰游戏状态。</summary>
@@ -554,15 +542,6 @@ public sealed class AutoCaptureService : IDisposable
     /// </summary>
     public void Tick()
     {
-        // 处理试穿后延迟补穿（避免 Penumbra Redraw 触发 Glamourer 自动设计把试穿装备覆盖回原样）
-        if (_pendingTryOnEquipMod != null && DateTime.UtcNow >= _pendingTryOnEquipAtUtc)
-        {
-            var mod = _pendingTryOnEquipMod;
-            _pendingTryOnEquipMod = null;
-            var applied = ApplyModAppearance(mod);
-            _log.Information($"[Mixwell] PostRedraw Apply: {mod.DirectoryName} | equipped={applied.Equipped}/{mod.VanillaItems.Count} hairTarget={applied.HairTargetId} hairApplied={applied.HairApplied}");
-        }
-
         if (_pendingRestoreGlamourer != null && DateTime.UtcNow >= _pendingRestoreAtUtc)
         {
             var state = _pendingRestoreGlamourer;
@@ -672,6 +651,8 @@ public sealed class AutoCaptureService : IDisposable
             case Phase.EquipForCapture:
                 if (_currentMod != null)
                 {
+                    if (!_isSingleCapture && _config.CaptureHideUnrelatedSlots && _batchScope.HasValue)
+                        HideUnrelatedSlotsForScope(_batchScope.Value);
                     var applied = ApplyModAppearance(_currentMod);
                     _log.Information($"[Mixwell] AutoCapture Apply: {_currentMod.DirectoryName} | equipped={applied.Equipped}/{_currentMod.VanillaItems.Count} hairTarget={applied.HairTargetId} hairApplied={applied.HairApplied}");
                 }
@@ -724,34 +705,28 @@ public sealed class AutoCaptureService : IDisposable
             case Phase.CaptureFrame:
                 if (_currentMod != null)
                 {
-                    bool captured = _previewCache.TryCaptureGameWindowCenter(_currentMod.DirectoryName, out _, _batchSlotTag);
+                    bool captured = _previewCache.TryCaptureGameWindowCenter(_currentMod.DirectoryName, out _, _batchSlotTag, out var captureFailure);
                     if (captured)
                     {
-                        _config.NewImportedMods.Remove(_currentMod.DirectoryName);
+                        lock (_config.NewImportedModsLock)
+                            _config.NewImportedMods.Remove(_currentMod.DirectoryName);
                         _saveConfig();
                         CompletedCount++;
                     }
                     else
                     {
                         _skippedCount++;
-                        _log.Warning($"[Mixwell] AutoCapture 抓拍失败: {_currentMod.DirectoryName} slot={_batchSlotTag}");
+                        string reason = string.IsNullOrWhiteSpace(captureFailure) ? "未知原因" : captureFailure;
+                        StatusText = $"[{CompletedCount}/{TotalCount}] 抓拍跳过（{_currentMod.DisplayName}）：{reason}";
+                        _log.Warning($"[Mixwell] AutoCapture 抓拍失败: {_currentMod.DirectoryName} slot={_batchSlotTag} reason={reason}");
                     }
 
-                    if (_isSingleCapture)
+                    // 若非「已在衣橱穿着」的单张抓拍，立刻还原单个 Mod 与临时素体的 Penumbra 状态，避免相互污染
+                    if (!(_isSingleCapture && _singleCaptureAlreadyWearing))
                     {
-                        // 单张拍图完成后保留试穿状态，不脱衣服
-                        if (!_singleCaptureAlreadyWearing)
-                        {
-                            ActiveTryOnModDir = _currentMod.DirectoryName;
-                            _tryOnPrevEnabled = _currentPrevEnabled;
-                            _tryOnPrevPriority = _currentPrevPriority;
-                        }
-                    }
-                    else
-                    {
-                        // 批量拍图：立刻还原单个 Mod 的 Penumbra 状态，避免相互污染
                         _modSource.TrySetModEnabled(colId, _currentMod.DirectoryName, _currentPrevEnabled);
                         _modSource.TrySetModPriority(colId, _currentMod.DirectoryName, _currentPrevPriority);
+                        RestoreTempBaseBodyForCapture(colId);
                     }
                 }
 
@@ -765,8 +740,23 @@ public sealed class AutoCaptureService : IDisposable
                 if (_isSingleCapture)
                 {
                     try { _gearset.RestoreHud(); } catch { }
-                    StatusText = "单张封面拍摄完成（已保持试穿状态）。";
+                    if (!_singleCaptureAlreadyWearing)
+                    {
+                        RestoreTempBaseBodyForCapture(colId);
+                        _modSource.RedrawSelf();
+                        if (!string.IsNullOrEmpty(_savedGlamourerBase64))
+                        {
+                            _appearance.ApplyPlayerStateBase64(_savedGlamourerBase64);
+                            _pendingRestoreGlamourer = _savedGlamourerBase64;
+                            _pendingRestoreAtUtc = DateTime.UtcNow.AddMilliseconds(450);
+                        }
+                        _indexService.RefreshLivePenumbraStatesAndConflicts();
+                    }
+                    StatusText = _singleCaptureAlreadyWearing
+                        ? "单张封面拍摄完成（已保持当前穿搭）。"
+                        : "单张封面拍摄完成并已还原原外观。";
                     _log.Information($"[Mixwell] {StatusText}");
+                    _savedGlamourerBase64 = null;
                     _isSingleCapture = false;
                     _singleCaptureAlreadyWearing = false;
                     _batchScope = null;
@@ -800,6 +790,13 @@ public sealed class AutoCaptureService : IDisposable
                     _log.Warning($"[Mixwell] AutoCapture 切回初始职业超时，继续还原外观。");
 
                 try { _gearset.RestoreHud(); } catch { }
+                if (_currentMod != null && !_isSingleCapture && colId != Guid.Empty)
+                {
+                    _modSource.TrySetModEnabled(colId, _currentMod.DirectoryName, _currentPrevEnabled);
+                    _modSource.TrySetModPriority(colId, _currentMod.DirectoryName, _currentPrevPriority);
+                    _currentMod = null;
+                }
+                RestoreTempBaseBodyForCapture(colId);
 
                 _modSource.RedrawSelf();
                 if (!string.IsNullOrEmpty(_savedGlamourerBase64))
@@ -835,7 +832,6 @@ public sealed class AutoCaptureService : IDisposable
                 _gearset.TrySwitchToJob(_initialJobId, out _);
         }
         catch { }
-        try { if (ActiveTryOnModDir != null) EndTryOn(); } catch { }
         _queue.Clear();
         _currentMod = null;
         _jobSwitchAttempted = false;
