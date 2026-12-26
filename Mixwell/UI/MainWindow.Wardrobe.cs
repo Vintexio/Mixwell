@@ -913,7 +913,7 @@ public sealed partial class MainWindow
             default:
                 var favorites = _config.FavoriteModDirs;
                 return list.OrderBy(PinnedRank)
-                    .ThenBy(m => IsModWornInCategory(m, category) ? 0 : (favorites != null && favorites.Contains(m.DirectoryName) ? 1 : 2))
+                    .ThenBy(m => favorites != null && favorites.Contains(m.DirectoryName) ? 0 : 1)
                     .ToList();
         }
     }
@@ -1326,10 +1326,10 @@ public sealed partial class MainWindow
                 if (ImGui.Button(sortLabel + "##WardrobeSortBtn", new Vector2(sortBtnW, 0f))) ImGui.OpenPopup("WardrobeSortPopup");
             }
             ImGui.PopStyleVar();
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("卡片排序：置顶始终最前；其余可按默认（已穿 / 收藏优先）、最近更新或名称排序。");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("卡片排序：置顶始终最前；其余可按默认（收藏优先）、最近更新或名称排序。");
             if (ImGui.BeginPopup("WardrobeSortPopup"))
             {
-                if (ImGui.MenuItem("默认（置顶 / 已穿 / 收藏优先）##WardrobeSortDefault", string.Empty, _config.WardrobeSortMode == 0))
+                if (ImGui.MenuItem("默认（置顶 / 收藏优先）##WardrobeSortDefault", string.Empty, _config.WardrobeSortMode == 0))
                 {
                     _config.WardrobeSortMode = 0;
                     _saveConfig();

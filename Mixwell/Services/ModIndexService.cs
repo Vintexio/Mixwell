@@ -54,6 +54,107 @@ public sealed class ModIndexService : IDisposable
         "eve", "rue", "tre"
     };
 
+    private static readonly HashSet<string> PreviewSubdirNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "images", "image", "preview", "previews", "screenshots", "screenshot", "cover", "covers", "thumb", "thumbnails", "预览", "封面"
+    };
+
+    private static readonly string[] TextureMapSuffixes =
+    {
+        "_n", "_norm", "_normal", "_normals", "_d", "_diff", "_diffuse", "_m", "_mask", "_multi",
+        "_s", "_spec", "_specular", "_id", "_uv", "_ao", "_rough", "_roughness", "_metal", "_metallic",
+        "_bump", "_height", "_alpha", "_opacity", "_emissive", "_glow", "_basecolor", "_color", "_disp", "_sss", "_subsurface", "_orm", "_arm",
+        "-n", "-norm", "-normal", "-d", "-diff", "-diffuse", "-m", "-mask", "-multi", "-s", "-spec", "-uv", "-ao", "-rough", "-metal", "-bump"
+    };
+
+    private static readonly HashSet<string> TextureMapExactNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "normal", "normals", "norm", "diffuse", "diff", "mask", "multi", "specular", "spec",
+        "roughness", "rough", "metallic", "metal", "uv", "ao", "bump", "height", "alpha", "opacity", "basecolor"
+    };
+
+    private static readonly string[] TextureMapBodyPrefixes =
+    {
+        "bibo_", "tre_", "gen3_", "tbse_", "yab_", "lavabod_", "body_", "face_", "hair_", "eye_", "skin_"
+    };
+
+    private static readonly Regex FfxivModelTexIdRegex = new(@"(?:^|[_\-])c\d{4}e\d{4}(?:[_\-]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// 判断图片文件是否是 Mod 真正的预览图：
+    /// 仅接受「明确放在预览子目录（images/preview/covers/预览 等）的图片」或「Mod 根目录中文件名明确包含 preview/cover/thumb/预览/封面 的图片」，
+    /// 并排除法线/UV/遮罩/材质等游戏贴图；没有真实预览图则返回 false（保持空白）。
+    /// </summary>
+    public static bool IsLikelyPreviewSourcePath(string? filePath, string? modDirName = null)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return false;
+        var ext = Path.GetExtension(filePath);
+        if (!ImageExtensions.Contains(ext)) return false;
+
+        var stem = Path.GetFileNameWithoutExtension(filePath).Trim();
+        if (stem.Length == 0) return false;
+        var lower = stem.ToLowerInvariant();
+
+        foreach (var suffix in TextureMapSuffixes)
+        {
+            if (lower.EndsWith(suffix, StringComparison.Ordinal))
+                return false;
+        }
+        if (TextureMapExactNames.Contains(lower))
+            return false;
+
+        if (lower.Contains("_norm", StringComparison.Ordinal) ||
+            lower.Contains("_diff", StringComparison.Ordinal) ||
+            lower.Contains("_mask", StringComparison.Ordinal) ||
+            lower.Contains("_multi", StringComparison.Ordinal) ||
+            lower.Contains("_spec", StringComparison.Ordinal) ||
+            lower.Contains("_uv", StringComparison.Ordinal) ||
+            lower.Contains("_ao", StringComparison.Ordinal) ||
+            lower.Contains("_rough", StringComparison.Ordinal) ||
+            lower.Contains("_metal", StringComparison.Ordinal) ||
+            lower.Contains("_bump", StringComparison.Ordinal) ||
+            lower.Contains("_alpha", StringComparison.Ordinal) ||
+            lower.Contains("_png", StringComparison.Ordinal) ||
+            lower.StartsWith("tex_", StringComparison.Ordinal) ||
+            lower.Contains("normalmap", StringComparison.Ordinal) ||
+            lower.Contains("uvmap", StringComparison.Ordinal) ||
+            lower.Contains("lightmap", StringComparison.Ordinal) ||
+            lower.Contains("shadowmap", StringComparison.Ordinal) ||
+            lower.Contains("colormap", StringComparison.Ordinal) ||
+            lower.Contains("マテリアル", StringComparison.Ordinal) ||
+            FfxivModelTexIdRegex.IsMatch(lower))
+        {
+            return false;
+        }
+
+        foreach (var prefix in TextureMapBodyPrefixes)
+        {
+            if (lower.StartsWith(prefix, StringComparison.Ordinal))
+                return false;
+        }
+
+        bool hasPreviewKeyword =
+            lower.Contains("preview", StringComparison.Ordinal) ||
+            lower.Contains("cover", StringComparison.Ordinal) ||
+            lower.Contains("thumb", StringComparison.Ordinal) ||
+            lower.Contains("showcase", StringComparison.Ordinal) ||
+            lower.Contains("banner", StringComparison.Ordinal) ||
+            lower.Contains("预览", StringComparison.Ordinal) ||
+            lower.Contains("封面", StringComparison.Ordinal) ||
+            lower.Contains("展示", StringComparison.Ordinal);
+
+        var parentDir = Path.GetDirectoryName(filePath);
+        var parentName = string.IsNullOrWhiteSpace(parentDir) ? string.Empty : Path.GetFileName(parentDir);
+        bool inPreviewSubdir = !string.IsNullOrWhiteSpace(parentName) && PreviewSubdirNames.Contains(parentName);
+        bool inModRoot = !string.IsNullOrWhiteSpace(parentName)
+            && !string.IsNullOrWhiteSpace(modDirName)
+            && string.Equals(parentName, modDirName, StringComparison.OrdinalIgnoreCase);
+
+        if (inPreviewSubdir) return true;
+        if (inModRoot || string.IsNullOrWhiteSpace(modDirName)) return hasPreviewKeyword;
+        return false;
+    }
+
     private readonly Configuration _config;
     private readonly IModSourceAdapter _modSource;
     private readonly IReadOnlyList<IModClassifier> _classifiers;
@@ -527,7 +628,8 @@ public sealed class ModIndexService : IDisposable
 
                 if (ImageExtensions.Contains(ext))
                 {
-                    entry.DiscoveredEmbeddedImages.Add(file);
+                    if (IsLikelyPreviewSourcePath(file, entry.DirectoryName))
+                        entry.DiscoveredEmbeddedImages.Add(file);
                     continue;
                 }
 
@@ -545,19 +647,19 @@ public sealed class ModIndexService : IDisposable
                 }
             }
 
-            // 兼容 Penumbra Mod 把预览图放在 images / preview / 选项子文件夹的情况（扫描 1 层子目录，最多补齐到 6 张）
+            // 仅扫描明确用于放预览图的子目录（images / preview / covers / 预览 等），不扫描任意贴图/选项子目录
             if (entry.DiscoveredEmbeddedImages.Count < 3)
             {
                 foreach (var subDir in Directory.EnumerateDirectories(dirPath))
                 {
                     if (entry.DiscoveredEmbeddedImages.Count >= 6) break;
                     var subName = Path.GetFileName(subDir);
-                    if (subName.StartsWith(".", StringComparison.Ordinal)) continue;
+                    if (!PreviewSubdirNames.Contains(subName)) continue;
                     try
                     {
                         foreach (var subFile in Directory.EnumerateFiles(subDir, "*", SearchOption.TopDirectoryOnly))
                         {
-                            if (ImageExtensions.Contains(Path.GetExtension(subFile)))
+                            if (IsLikelyPreviewSourcePath(subFile, entry.DirectoryName))
                             {
                                 entry.DiscoveredEmbeddedImages.Add(subFile);
                                 if (entry.DiscoveredEmbeddedImages.Count >= 6) break;
@@ -744,9 +846,14 @@ public sealed class ModIndexService : IDisposable
             if (raceHairCount > 0 || weaponJobCount > 0)
                 _log.Information($"[Mixwell] 索引缓存内存回填：逐种族发型 {raceHairCount} 个，武器适用职业 {weaponJobCount} 个（未重扫硬盘）。");
 
-            // 旧缓存文件无需删除：加载后按当前规则重新识别体型底座信息。
+            // 旧缓存文件无需删除：加载后按当前规则重新识别体型底座信息，并过滤非预览的贴图路径。
             foreach (var entry in list)
-                if (entry != null) ClassifyBodyInfo(entry);
+            {
+                if (entry == null) continue;
+                ClassifyBodyInfo(entry);
+                if (entry.DiscoveredEmbeddedImages is { Count: > 0 })
+                    entry.DiscoveredEmbeddedImages.RemoveAll(p => !IsLikelyPreviewSourcePath(p, entry.DirectoryName));
+            }
 
             lock (_lock)
             {

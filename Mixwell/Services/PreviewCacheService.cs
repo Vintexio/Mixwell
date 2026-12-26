@@ -63,6 +63,7 @@ public sealed class PreviewCacheService : IDisposable
         {
             NormalizeConfigLocked();
         }
+        CleanupLegacyNormalMapThumbnailsAsync();
     }
 
     public List<string> GetPreviewPaths(string modDir)
@@ -748,6 +749,118 @@ public sealed class PreviewCacheService : IDisposable
             foreach (var p in existingHidden)
                 if (!string.IsNullOrWhiteSpace(p)) normalizedHidden.Add(NormalizePath(p));
         _config.HiddenPreviewPaths = normalizedHidden;
+
+        // 清理早期误把贴图（如法线 _n / UV / 材质子目录贴图）当作 embedded 预览缓存的条目，没有真实预览时恢复空白
+        var removedCount = 0;
+        foreach (var kv in _config.ModPreviewFiles)
+        {
+            var modDir = kv.Key;
+            var list = kv.Value;
+            if (list == null || list.Count == 0) continue;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var p = list[i];
+                var sourceKind = ReadMetaTokenLocked(p, "source");
+                if (!string.Equals(sourceKind, "embedded", StringComparison.OrdinalIgnoreCase)) continue;
+                var origin = ReadMetaTokenLocked(p, "origin");
+                if (!string.IsNullOrWhiteSpace(origin) && !ModIndexService.IsLikelyPreviewSourcePath(origin, modDir))
+                {
+                    list.RemoveAt(i);
+                    _config.PreviewMetaTags.Remove(p);
+                    TryDeleteCacheFile(p);
+                    removedCount++;
+                }
+            }
+        }
+        if (removedCount > 0)
+            _log.Information($"[Mixwell] 已自动清理 {removedCount} 张误抓的贴图缓存，恢复空白封面。");
+    }
+
+    /// <summary>
+    /// 后台清理早期 ModAtlas 遗留的（无 PreviewMetaTags 来源标记的）法线贴图缩略图：
+    /// 仅针对非 capture/clipboard 的 1:1 方形图且法线蓝紫像素占比 >= 25% 的条目，绝不误删玩家手动截屏。
+    /// </summary>
+    private void CleanupLegacyNormalMapThumbnailsAsync()
+    {
+        List<(string ModDir, string Path)> candidates;
+        lock (_configLock)
+        {
+            candidates = new List<(string, string)>();
+            foreach (var kv in _config.ModPreviewFiles)
+            {
+                if (kv.Value == null) continue;
+                foreach (var p in kv.Value)
+                {
+                    if (string.IsNullOrWhiteSpace(p) || !File.Exists(p)) continue;
+                    var source = ReadMetaTokenLocked(p, "source");
+                    if (string.Equals(source, "capture", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(source, "clipboard", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    candidates.Add((kv.Key, p));
+                }
+            }
+        }
+        if (candidates.Count == 0) return;
+
+        Task.Run(() =>
+        {
+            var toRemove = new List<(string ModDir, string Path)>();
+            foreach (var item in candidates)
+            {
+                try
+                {
+                    if (LooksLikeSquareNormalMap(item.Path))
+                        toRemove.Add(item);
+                }
+                catch
+                {
+                    // 忽略单个损坏图片
+                }
+            }
+            if (toRemove.Count == 0) return;
+
+            int removed = 0;
+            lock (_configLock)
+            {
+                foreach (var (modDir, path) in toRemove)
+                {
+                    if (_config.ModPreviewFiles.TryGetValue(modDir, out var list) && list != null)
+                    {
+                        if (list.RemoveAll(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase)) > 0)
+                            removed++;
+                    }
+                    _config.PreviewMetaTags.Remove(path);
+                    TryDeleteCacheFile(path);
+                }
+            }
+            if (removed > 0)
+            {
+                ClearMemoryCache();
+                PersistConfig();
+                _log.Information($"[Mixwell] 已自动清理 {removed} 张旧版遗留的法线贴图缩略图。");
+            }
+        });
+    }
+
+    private static bool LooksLikeSquareNormalMap(string filePath)
+    {
+        using var img = SharpImage.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(filePath);
+        if (img.Width < 32 || img.Height < 32 || img.Width != img.Height) return false;
+        int stepX = Math.Max(1, img.Width / 20);
+        int stepY = Math.Max(1, img.Height / 20);
+        int total = 0;
+        int normalPixels = 0;
+        for (int y = 0; y < img.Height; y += stepY)
+        {
+            for (int x = 0; x < img.Width; x += stepX)
+            {
+                var px = img[x, y];
+                total++;
+                if (px.B >= 170 && px.B > px.R + 18 && px.B > px.G + 10)
+                    normalPixels++;
+            }
+        }
+        return total > 0 && (double)normalPixels / total >= 0.25;
     }
 
     private void PersistConfig()
