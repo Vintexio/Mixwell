@@ -1481,3 +1481,4 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.TextColored(color, text);
     }
 }
+

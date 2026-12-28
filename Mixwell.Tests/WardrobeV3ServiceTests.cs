@@ -96,7 +96,22 @@ public sealed class WardrobeV3ServiceTests
         }
         finally { Directory.Delete(directory, true); }
     }
-}
+'
+    [Fact]
+    public void MergeBundlePreservesSavedModOrder()
+    {
+        var service = New(out var directory);
+        try
+        {
+            var bundle = service.MergeBundle("Ordered", new[] { "first", "second", "third" }, false);
+            Assert.Equal(new[] { "first", "second", "third" }, bundle.ModDirs);
+            var loaded = new WardrobeV3Service(directory);
+            Assert.Equal(bundle.ModDirs, loaded.State.Bundles[0].ModDirs);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+'}
+
 
 
 
