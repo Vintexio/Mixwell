@@ -14,6 +14,7 @@ public readonly struct ModCardViewModel
     public string PlaceholderSubtext { get; init; }
     public IDalamudTextureWrap? CoverTexture { get; init; }
     public bool IsWorn { get; init; }
+    public bool IsFavorite { get; init; }
     public bool IsSelected { get; init; }
     public bool IsMultiSlotSet { get; init; }
     public bool HasOptions { get; init; }
@@ -121,6 +122,7 @@ public static class ModCardWidget
         ImGui.InvisibleButton($"##card_{vm.Id}", new Vector2(cardW, cardH));
         ImGui.SetItemAllowOverlap();
         bool cardHovered = ImGui.IsItemHovered();
+        bool cardActive = ImGui.IsItemActive();
         bool cardClicked = ImGui.IsItemClicked(ImGuiMouseButton.Left);
 
         bool gearHovered = false;
@@ -145,8 +147,9 @@ public static class ModCardWidget
         float hoverT = prevT + (targetT - prevT) * Math.Clamp(dt * 12f, 0f, 1f);
         HoverAnimStates[vm.Id] = hoverT;
 
-        // ── 第 0 层：双层柔和底影（Hover 时略微加深，营造轻浮起立体感）──
-        float liftY = Theme.Scale(hoverT * 1.5f);
+        // ── 第 0 层：双层柔和底影 + 专业按压回弹手感（Hover 上浮、按下轻沉）──
+        float pressOffset = (cardActive && !gearHovered) ? Theme.Scale(1.2f) : 0f;
+        float liftY = Theme.Scale(hoverT * 1.8f) - pressOffset;
         var drawP0 = Theme.Snap(new Vector2(p0.X, p0.Y - liftY));
         var drawP1 = Theme.Snap(new Vector2(p1.X, p1.Y - liftY));
 
@@ -207,15 +210,21 @@ public static class ModCardWidget
             }
         }
 
-        // ── 底部柔焦暗渐变遮罩 ──
-        float scrimTopY = Theme.Snap(drawP0.Y + cardH * 0.58f);
-        float scrimSolidY = Theme.Snap(drawP1.Y - Theme.Scale(28f));
-        uint scrimTransparent = Theme.HexToU32(Theme.HexPosterScrim, 0x00);
-        uint scrimDeep = Theme.HexToU32(Theme.HexPosterScrim, 0xDC);
+        // ── 两段式非线性柔焦暗渐变遮罩（消除线性渐变折痕，文字更柔和自然）──
+        float scrimTopY = Theme.Snap(drawP0.Y + cardH * 0.54f);
+        float scrimMidY = Theme.Snap(drawP0.Y + cardH * 0.76f);
+        float scrimSolidY = Theme.Snap(drawP1.Y - Theme.Scale(24f));
+        uint scrim0 = Theme.HexToU32(Theme.HexPosterScrim, 0x00);
+        uint scrimMid = Theme.HexToU32(Theme.HexPosterScrim, 0x6E);
+        uint scrimDeep = Theme.HexToU32(Theme.HexPosterScrim, 0xDE);
         dl.AddRectFilledMultiColor(
             new Vector2(drawP0.X, scrimTopY),
+            new Vector2(drawP1.X, scrimMidY),
+            scrim0, scrim0, scrimMid, scrimMid);
+        dl.AddRectFilledMultiColor(
+            new Vector2(drawP0.X, scrimMidY),
             new Vector2(drawP1.X, scrimSolidY),
-            scrimTransparent, scrimTransparent, scrimDeep, scrimDeep);
+            scrimMid, scrimMid, scrimDeep, scrimDeep);
         dl.AddRectFilled(
             new Vector2(drawP0.X, scrimSolidY - 1f),
             drawP1,
@@ -223,20 +232,36 @@ public static class ModCardWidget
             rounding,
             ImDrawFlags.RoundCornersBottom);
 
-        // ── 第 3 层：极简角标层（0.84x 精致小字）──
+        // ── 第 3 层：极简角标层（0.84x 精致小字 + 收藏暖金星标）──
         float badgePadX = Theme.Scale(6f);
         float badgePadY = Theme.Scale(2f);
         float badgeMargin = Theme.Scale(9f);
+        float leftBadgeX = drawP0.X + badgeMargin;
 
         if (vm.IsMultiSlotSet)
         {
             const string setTag = "套装";
             var ts = ImGui.CalcTextSize(setTag) * 0.84f;
-            var bMin = Theme.Snap(new Vector2(drawP0.X + badgeMargin, drawP0.Y + badgeMargin));
+            var bMin = Theme.Snap(new Vector2(leftBadgeX, drawP0.Y + badgeMargin));
             var bMax = Theme.Snap(new Vector2(bMin.X + ts.X + badgePadX * 2f, bMin.Y + ts.Y + badgePadY * 2f));
             dl.AddRectFilled(bMin, bMax, Theme.HexToU32(Theme.HexBadgeBackdrop, 0xA6), Theme.Scale(10f));
             dl.AddRect(bMin, bMax, Theme.HexToU32(0xFFFFFF, 0x1A), Theme.Scale(10f), ImDrawFlags.RoundCornersAll, 1f);
             dl.AddText(baseFont, smallFontSize, new Vector2(bMin.X + badgePadX, bMin.Y + badgePadY), Theme.HexToU32(Theme.HexText, 0xE0), setTag);
+            leftBadgeX = bMax.X + Theme.Scale(5f);
+        }
+
+        if (vm.IsFavorite)
+        {
+            float favR = Theme.Scale(9f);
+            var fCenter = Theme.Snap(new Vector2(leftBadgeX + favR, drawP0.Y + badgeMargin + favR));
+            dl.AddCircleFilled(fCenter, favR, Theme.HexToU32(Theme.HexBadgeBackdrop, 0xA0));
+            ImGui.PushFont(UiBuilder.IconFont);
+            var starIcon = FontAwesomeIcon.Star.ToIconString();
+            var ssz = ImGui.CalcTextSize(starIcon) * 0.80f;
+            dl.AddText(ImGui.GetFont(), MathF.Round(ImGui.GetFontSize() * 0.80f),
+                Theme.Snap(new Vector2(fCenter.X - ssz.X * 0.5f, fCenter.Y - ssz.Y * 0.5f)),
+                Theme.HexToU32(Theme.HexGold, 0xF0), starIcon);
+            ImGui.PopFont();
         }
 
         if (vm.IsWorn)

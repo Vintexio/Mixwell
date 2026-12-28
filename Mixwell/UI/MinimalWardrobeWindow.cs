@@ -281,6 +281,14 @@ public sealed class MinimalWardrobeWindow : Window
         float winH = ImGui.GetWindowHeight();
         float winR = Theme.Scale(Theme.WindowRounding);
         dl.AddRectFilled(hMin, hMax, Theme.HexToU32(Theme.HexHeaderBg, 0xCC), winR, ImDrawFlags.RoundCornersTop);
+        // 顶部高定试衣间暖香槟金环境射灯氛围光（极克制 7% 透明度向下柔和融散）
+        float glowH = Theme.Scale(88f);
+        uint glowTop = Theme.HexToU32(Theme.HexGold, 0x13);
+        uint glowBot = Theme.HexToU32(Theme.HexGold, 0x00);
+        dl.AddRectFilledMultiColor(
+            new Vector2(hMin.X, hMin.Y),
+            new Vector2(hMax.X, Math.Min(hMin.Y + glowH, winPos.Y + winH)),
+            glowTop, glowTop, glowBot, glowBot);
         dl.AddLine(new Vector2(hMin.X + Theme.Scale(16f), hMax.Y), new Vector2(hMax.X - Theme.Scale(16f), hMax.Y), Theme.HexToU32(Theme.HexBorderSubtle, 0x99), 1f);
         // 磨砂玻璃内折边高光（顶部略亮、四周极淡暖白折射边）
         dl.AddRect(
@@ -315,7 +323,8 @@ public sealed class MinimalWardrobeWindow : Window
             : "Mixwell 试衣间";
 
         float comboW = Theme.Scale(168f);
-        ImGui.SetCursorScreenPos(new Vector2(curX, ctrlY + Theme.Scale(1f)));
+        var comboPos = new Vector2(curX, ctrlY + Theme.Scale(1f));
+        ImGui.SetCursorScreenPos(comboPos);
         ImGui.SetNextItemWidth(comboW);
         if (ImGui.BeginCombo("##CharCardCombo", cardLabel))
         {
@@ -341,6 +350,14 @@ public sealed class MinimalWardrobeWindow : Window
             }
             ImGui.EndCombo();
         }
+        bool comboHot = ImGui.IsItemHovered() || ImGui.IsItemActive();
+        dl.AddRect(
+            ImGui.GetItemRectMin(),
+            ImGui.GetItemRectMax(),
+            Theme.HexToU32(comboHot ? Theme.HexGold : 0xFFFFFF, comboHot ? (byte)0x55 : (byte)0x18),
+            Theme.Scale(Theme.ControlRounding),
+            ImDrawFlags.RoundCornersAll,
+            1f);
         curX += comboW + Theme.Scale(12f);
 
         // 右侧极简操作组
@@ -349,10 +366,18 @@ public sealed class MinimalWardrobeWindow : Window
         float rightStartX = Math.Max(curX + Theme.Scale(120f), winPos.X + winW - rightGroupW - padX);
         float searchW = Math.Max(Theme.Scale(110f), rightStartX - curX - Theme.Scale(14f));
 
-        // 中间柔润搜索框
+        // 中间柔润搜索框（带玻璃微边与聚焦暖金柔边）
         ImGui.SetCursorScreenPos(new Vector2(curX, ctrlY + Theme.Scale(1f)));
         ImGui.SetNextItemWidth(searchW);
         ImGui.InputTextWithHint("##SearchMod", "搜索衣橱...", ref _search, 128);
+        bool searchHot = ImGui.IsItemHovered() || ImGui.IsItemActive();
+        dl.AddRect(
+            ImGui.GetItemRectMin(),
+            ImGui.GetItemRectMax(),
+            Theme.HexToU32(searchHot ? Theme.HexGold : 0xFFFFFF, searchHot ? (byte)0x66 : (byte)0x18),
+            Theme.Scale(Theme.ControlRounding),
+            ImDrawFlags.RoundCornersAll,
+            1f);
 
         // 右侧：收藏星标 + 搭配 + 收录 + 更多菜单 + 关闭
         ImGui.SetCursorScreenPos(new Vector2(rightStartX, ctrlY));
@@ -666,6 +691,7 @@ public sealed class MinimalWardrobeWindow : Window
             PlaceholderSubtext = mod.Author,
             CoverTexture = coverTex,
             IsWorn = isWorn,
+            IsFavorite = _config.FavoriteModDirs.Contains(mod.DirectoryName),
             IsSelected = isPicked,
             IsMultiSlotSet = isMultiSlot,
             HasOptions = hasOptions,
