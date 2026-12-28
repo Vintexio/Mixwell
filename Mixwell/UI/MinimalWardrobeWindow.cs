@@ -278,8 +278,23 @@ public sealed class MinimalWardrobeWindow : Window
 
         var hMin = Theme.Snap(winPos);
         var hMax = Theme.Snap(new Vector2(winPos.X + winW, winPos.Y + headerH));
-        dl.AddRectFilled(hMin, hMax, Theme.HexToU32(Theme.HexHeaderBg, 0xCC), Theme.Scale(Theme.WindowRounding), ImDrawFlags.RoundCornersTop);
+        float winH = ImGui.GetWindowHeight();
+        float winR = Theme.Scale(Theme.WindowRounding);
+        dl.AddRectFilled(hMin, hMax, Theme.HexToU32(Theme.HexHeaderBg, 0xCC), winR, ImDrawFlags.RoundCornersTop);
         dl.AddLine(new Vector2(hMin.X + Theme.Scale(16f), hMax.Y), new Vector2(hMax.X - Theme.Scale(16f), hMax.Y), Theme.HexToU32(Theme.HexBorderSubtle, 0x99), 1f);
+        // 磨砂玻璃内折边高光（顶部略亮、四周极淡暖白折射边）
+        dl.AddRect(
+            hMin + Vector2.One,
+            Theme.Snap(new Vector2(winPos.X + winW - 1f, winPos.Y + winH - 1f)),
+            Theme.HexToU32(0xFFFFFF, 0x16),
+            Math.Max(1f, winR - 1f),
+            ImDrawFlags.RoundCornersAll,
+            1f);
+        dl.AddLine(
+            new Vector2(hMin.X + winR, hMin.Y + 1f),
+            new Vector2(hMax.X - winR, hMin.Y + 1f),
+            Theme.HexToU32(0xFFFFFF, 0x26),
+            1f);
 
         // 整条顶栏背景可拖拽窗口
         ImGui.SetCursorScreenPos(hMin);
@@ -931,14 +946,26 @@ public sealed class MinimalWardrobeWindow : Window
 
     private void DrawTryOnFooter(float contentW)
     {
-        ImGui.Separator();
+        float barH = Theme.Scale(40f);
+        float rounding = Theme.Scale(Theme.Rounding);
+        var barMin = Theme.Snap(ImGui.GetCursorScreenPos());
+        var barMax = Theme.Snap(new Vector2(barMin.X + contentW, barMin.Y + barH));
+        var dl = ImGui.GetWindowDrawList();
+
+        // 悬浮玻璃穿搭浮岛底板 + 顶部折光 + 暖金微边
+        dl.AddRectFilled(barMin, barMax, Theme.HexToU32(Theme.HexHeaderBg, 0xE6), rounding, ImDrawFlags.RoundCornersAll);
+        dl.AddRect(barMin, barMax, Theme.HexToU32(Theme.HexGold, 0x38), rounding, ImDrawFlags.RoundCornersAll, 1f);
+        dl.AddLine(new Vector2(barMin.X + rounding, barMin.Y + 1f), new Vector2(barMax.X - rounding, barMin.Y + 1f), Theme.HexToU32(0xFFFFFF, 0x1E), 1f);
+
         var active = _wardrobe.ActiveTemporaryMods.ToList();
+        float innerY = Theme.Snap(barMin.Y + (barH - Theme.Scale(26f)) * 0.5f);
+        ImGui.SetCursorScreenPos(new Vector2(barMin.X + Theme.Scale(12f), innerY));
         ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(Theme.ColMuted, $"已试穿 {active.Count} 件");
+        ImGui.TextColored(Theme.ColGold, $"试穿 {active.Count}");
 
         foreach (var (scope, dir) in active.Take(3))
         {
-            ImGui.SameLine();
+            ImGui.SameLine(0, Theme.Scale(6f));
             var name = _index.GetAllEntriesSnapshot().FirstOrDefault(m => string.Equals(m.DirectoryName, dir, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? dir;
             if (ModCardWidget.DrawEquippedPill(scope.ToString(), WardrobeSlotService.GetScopeDisplayName(scope), name))
             {
@@ -947,15 +974,15 @@ public sealed class MinimalWardrobeWindow : Window
             }
         }
 
-        float rightW = Theme.Scale(258f);
-        ImGui.SameLine(Math.Max(ImGui.GetCursorPosX() + Theme.Scale(Theme.Space8), Theme.Scale(Theme.Space12) + contentW - rightW));
-        if (ImGui.Button(_hatVisible ? "头饰: 显示" : "头饰: 隐藏", new Vector2(Theme.Scale(88f), 0)))
+        float rightW = Theme.Scale(254f);
+        ImGui.SetCursorScreenPos(new Vector2(Math.Max(ImGui.GetCursorScreenPos().X + Theme.Scale(8f), barMax.X - rightW - Theme.Scale(10f)), innerY));
+        if (ImGui.Button(_hatVisible ? "头饰: 显示" : "头饰: 隐藏", new Vector2(Theme.Scale(86f), Theme.Scale(26f))))
         {
             _hatVisible = !_hatVisible;
             (_appearance as GlamourerAdapter)?.TrySetMetaState("Hat", _hatVisible);
         }
-        ImGui.SameLine();
-        if (ImGui.Button("还原", new Vector2(Theme.Scale(60f), 0)))
+        ImGui.SameLine(0, Theme.Scale(6f));
+        if (ImGui.Button("还原", new Vector2(Theme.Scale(58f), Theme.Scale(26f))))
         {
             if (!_wardrobe.RestoreBeforeWardrobe(out var fb))
             {
@@ -964,11 +991,11 @@ public sealed class MinimalWardrobeWindow : Window
             }
             else ShowToast(fb, false, 3);
         }
-        ImGui.SameLine();
-        ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyan);
+        ImGui.SameLine(0, Theme.Scale(6f));
+        ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColGold);
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Theme.ColCyan);
         ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColDarkText);
-        if (ImGui.Button("存为搭配", new Vector2(Theme.Scale(88f), 0)))
+        if (ImGui.Button("存为搭配", new Vector2(Theme.Scale(88f), Theme.Scale(26f))))
         {
             _savePresetName = $"搭配 {DateTime.Now:MM-dd HH:mm}";
             _openSavePresetModal = true;
