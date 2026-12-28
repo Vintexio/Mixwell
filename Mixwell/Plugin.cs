@@ -204,7 +204,7 @@ public sealed class Plugin : IDalamudPlugin
             scheduleSaveConfig: ScheduleSaveConfig);
 
         _captureOverlayWindow = new CaptureOverlayWindow(_config, _autoCapture);
-        _minimalWardrobeWindow = new MinimalWardrobeWindow(_config, _indexService, _wardrobe, SaveConfig);
+        _minimalWardrobeWindow = new MinimalWardrobeWindow(_config, _indexService, _wardrobe, SaveConfig, new WardrobeV3Service(dataDir));
 
         _windowSystem.AddWindow(_mainWindow);
         _windowSystem.AddWindow(_inboxWindow);
@@ -371,4 +371,5 @@ public sealed class Plugin : IDalamudPlugin
         _modSource.Dispose();
     }
 }
+
 
