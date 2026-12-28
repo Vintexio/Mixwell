@@ -68,6 +68,9 @@ public sealed partial class WardrobeSlotService : IDisposable
     private DateTime? _lastTargetBindingScanUtc;
 
     private readonly Dictionary<WardrobeApplyScope, string> _activeTempMods = new();
+    private readonly Dictionary<WardrobeApplyScope, int> _activeTempPriorities = new();
+    private readonly List<string> _activeCardBaseMods = new();
+    private int _nextClothingPriority = WardrobeSafetyPolicy.ClothingBasePriority;
     private readonly Dictionary<string, ModStateBackup> _beforeWardrobeMods = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TemporaryBodyAdjustment> _temporaryBodyMods = new(StringComparer.OrdinalIgnoreCase);
     private sealed class TemporaryBodyAdjustment
@@ -78,6 +81,8 @@ public sealed partial class WardrobeSlotService : IDisposable
     }
     private readonly List<WardrobeHistoryEntry> _history = new();
     private string? _beforeWardrobeGlamourer;
+    private string? _beforeWardrobeCharacterKey;
+    private string? _lastAppliedGlamourerState;
     private bool _showingPrevious;
     private int _sessionDepth;
     // 切职业自动换装刚安排了 450ms 延迟补穿；随后叠加职业绑定武器时保留这套新套装自己的延迟补穿。
@@ -212,7 +217,16 @@ public sealed partial class WardrobeSlotService : IDisposable
 
         _modSource.RedrawSelf();
         var activeItems = applyPlan.HasParsedActivePaths ? applyPlan.ActiveVanillaItems : null;
+        if (scope == WardrobeApplyScope.Head
+            && applyPlan.RaceSkippedSlots.Any(s => s.Contains("头", StringComparison.Ordinal)))
+        {
+            var raceName = string.IsNullOrWhiteSpace(normalizedRace) ? "当前种族" : RaceCatalog.GetRaceDisplayName(normalizedRace);
+            feedback = $"已拦截：{raceName}不适配该头饰，避免回退原版头饰。";
+            conflictWarning = feedback;
+            return false;
+        }
         var summary = ApplyScopedAppearance(mod, scope, normalizedRace, activeItems, out var detail);
+        _lastAppliedGlamourerState = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
         ScheduleReapply(mod, scope, normalizedRace, activeItems);
         ApplyAutoHeelAfterTryOn(mod, scope);
         // 单部位/武器盖过整套临时层后，整套施加的高跟覆盖也必须撤销，归还 SimpleHeels 原生规则。
@@ -392,9 +406,38 @@ public sealed partial class WardrobeSlotService : IDisposable
 
     public bool RevertToPrevious() => RevertToPrevious(out _);
 
+    private string GetCurrentCharacterKey()
+    {
+        try
+        {
+            var lp = _objectTable?.LocalPlayer;
+            if (lp == null) return string.Empty;
+            var name = lp.Name.TextValue;
+            var world = lp.HomeWorld.Value.Name.ToString();
+            return string.IsNullOrWhiteSpace(name) ? string.Empty : $"{name}@{world}";
+        }
+        catch { return string.Empty; }
+    }
+
     private bool EnsureSessionBaseline(out string feedback)
     {
-        if (!string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer)) { feedback = string.Empty; return true; }
+        var currentKey = GetCurrentCharacterKey();
+        if (!string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer))
+        {
+            if (!string.IsNullOrWhiteSpace(currentKey)
+                && !string.IsNullOrWhiteSpace(_beforeWardrobeCharacterKey)
+                && !string.Equals(currentKey, _beforeWardrobeCharacterKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _beforeWardrobeGlamourer = null;
+                _lastAppliedGlamourerState = null;
+                _beforeWardrobeCharacterKey = null;
+            }
+            else
+            {
+                feedback = string.Empty;
+                return true;
+            }
+        }
         // 取消整套衣橱尚未触发的 450ms 回调，避免它把散件试穿覆盖回来。
         // 自动换装后紧接着叠加本职业绑定武器属于同一轮：保留新套装的延迟补穿（它只补非武器部位，不会盖掉武器）。
         if (!_preserveFreshPresetReapply) _presetService?.CancelPendingForWardrobe();
@@ -402,10 +445,99 @@ public sealed partial class WardrobeSlotService : IDisposable
         var original = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null;
         if (string.IsNullOrWhiteSpace(original)) { feedback = "没能备份开始散件试穿前的原外观，为安全起见没有应用。"; return false; }
         _beforeWardrobeGlamourer = original;
+        _beforeWardrobeCharacterKey = currentKey;
+        _lastAppliedGlamourerState = original;
         _beforeWardrobeMods.Clear();
         _history.Clear();
         _showingPrevious = false;
         feedback = string.Empty;
+        return true;
+    }
+
+    /// <summary>角色卡底层（优先级 500）：仅替换角色卡绑定 Mod（面雕/耳尾/底模等），保留 600+ 服装试穿层。</summary>
+    public bool ApplyCharacterCardBaseLayer(IReadOnlyList<string>? boundModDirs, string? glamourerBase64, out string feedback)
+    {
+        if (!_modSource.IsAvailable) { feedback = "Penumbra 未连接，无法切换角色卡底层。"; return false; }
+        var nextDirs = (boundModDirs ?? Array.Empty<string>())
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var oldDir in _activeCardBaseMods)
+        {
+            if (!nextDirs.Contains(oldDir, StringComparer.OrdinalIgnoreCase)
+                && !_activeTempMods.Values.Contains(oldDir, StringComparer.OrdinalIgnoreCase))
+            {
+                _modSource.TryRemoveTemporaryModOnPlayer(oldDir);
+            }
+        }
+
+        _activeCardBaseMods.Clear();
+        int mounted = 0;
+        foreach (var dir in nextDirs)
+        {
+            if (_modSource.TrySetTemporaryModOnPlayer(dir, true, WardrobeSafetyPolicy.CharacterCardPriority, new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)))
+            {
+                _activeCardBaseMods.Add(dir);
+                mounted++;
+            }
+        }
+
+        _modSource.RedrawSelf();
+        bool appearanceOk = true;
+        if (!string.IsNullOrWhiteSpace(glamourerBase64) && _appearance.IsAvailable)
+            appearanceOk = _appearance.ApplyPlayerStateBase64(glamourerBase64);
+
+        feedback = appearanceOk
+            ? $"已切换角色卡底层（挂载 {mounted}/{nextDirs.Count} 个底层 Mod，已保留当前服装层）。"
+            : $"已挂载 {mounted}/{nextDirs.Count} 个底层 Mod，但 Glamourer 外观应用未成功。";
+        return appearanceOk;
+    }
+
+    /// <summary>移除单个临时服装部位（供底部试穿栏点击 × 单独卸下）。</summary>
+    public bool RemoveTemporarySlot(WardrobeApplyScope scope, out string feedback)
+    {
+        if (!_activeTempMods.TryGetValue(scope, out var dir))
+        {
+            feedback = "该部位当前没有临时试穿项。";
+            return false;
+        }
+        _activeTempMods.Remove(scope);
+        _activeTempPriorities.Remove(scope);
+        if (!_activeTempMods.Values.Contains(dir, StringComparer.OrdinalIgnoreCase)
+            && !_activeCardBaseMods.Contains(dir, StringComparer.OrdinalIgnoreCase))
+        {
+            _modSource.TryRemoveTemporaryModOnPlayer(dir);
+            var colId = _modSource.GetCurrentCollection()?.Id ?? Guid.Empty;
+            if (colId != Guid.Empty && _beforeWardrobeMods.TryGetValue(dir, out var backup) && !backup.Enabled)
+            {
+                _modSource.TrySetModEnabled(colId, dir, false);
+                _beforeWardrobeMods.Remove(dir);
+            }
+        }
+        _modSource.RedrawSelf();
+        SyncActiveSlotConfig();
+        _saveConfig();
+        feedback = $"已卸下{GetScopeDisplayName(scope)}临时试穿。";
+        return true;
+    }
+
+    /// <summary>供 UI「仅看当前种族可用」筛选头部/发型 Mod。</summary>
+    public bool IsModCompatibleWithRace(ModEntry mod, WardrobeApplyScope scope, string? raceCode)
+    {
+        if (mod == null || string.IsNullOrWhiteSpace(raceCode)) return true;
+        var norm = RaceCatalog.NormalizeRaceCode(raceCode);
+        if (scope == WardrobeApplyScope.Hair)
+        {
+            if (mod.HairIdsByRace != null && mod.HairIdsByRace.Count > 0)
+                return mod.HairIdsByRace.ContainsKey(norm);
+            return true;
+        }
+        if (scope == WardrobeApplyScope.Head)
+        {
+            var plan = ModActivePathResolver.Resolve(mod, _indexService.LuminaCatalog, null, norm);
+            return !plan.RaceSkippedSlots.Any(s => s.Contains("头", StringComparison.Ordinal));
+        }
         return true;
     }
 
@@ -415,11 +547,12 @@ public sealed partial class WardrobeSlotService : IDisposable
         var desired = new Dictionary<WardrobeApplyScope, string>(_activeTempMods);
         if (scope == WardrobeApplyScope.OutfitSet)
         {
-            // 整套接管：清掉其他装备/饰品临时层，但保留发型与武器临时层（不影响发型效果）
+            // 整套接管：清掉其他装备/饰品临时层，但保留发型、武器与 500 层角色卡底层
             foreach (var key in desired.Keys.Where(k => k != WardrobeApplyScope.Hair && k != WardrobeApplyScope.Weapon).ToList())
                 desired.Remove(key);
+            _nextClothingPriority = WardrobeSafetyPolicy.ClothingBasePriority;
         }
-        else desired.Remove(WardrobeApplyScope.OutfitSet);          // 单部位盖过整套临时层，保留其他散件
+        // 单部位跨页混搭：保留当前 OutfitSet 及其他散件临时层，以更高 600+ 优先级叠加覆盖该单部位。
 
         desired[scope] = mod.DirectoryName;
         var oldDirs = old.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -466,7 +599,10 @@ public sealed partial class WardrobeSlotService : IDisposable
             _modSource.TrySetModEnabled(colId, mod.DirectoryName, true);
         }
 
-        int tempPriority = ComputeTemporaryPriority(mod);
+        int layeredPriority = scope == WardrobeApplyScope.OutfitSet
+            ? WardrobeSafetyPolicy.ClothingBasePriority
+            : Math.Max(WardrobeSafetyPolicy.ClothingBasePriority + 1, ++_nextClothingPriority);
+        int tempPriority = Math.Max(ComputeTemporaryPriority(mod), layeredPriority);
         if (!_modSource.TrySetTemporaryModOnPlayer(mod.DirectoryName, true, tempPriority, applyPlan.EffectiveSettings))
         {
             RollbackTemporaryBodyAdjustments(bodyRollback);
@@ -485,6 +621,7 @@ public sealed partial class WardrobeSlotService : IDisposable
 
         _activeTempMods.Clear();
         foreach (var (s, d) in desired) _activeTempMods[s] = d;
+        _activeTempPriorities[scope] = tempPriority;
         if (bodyChanged) RematchActiveTemporaryClothingBodyOptions(mod.DirectoryName);
         SyncActiveSlotConfig();
         _saveConfig();
@@ -547,7 +684,8 @@ public sealed partial class WardrobeSlotService : IDisposable
 
         bool hairAttempted = false, hairApplied = false;
         int hairId = 0;
-        if (scope == WardrobeApplyScope.Hair || scope == WardrobeApplyScope.OutfitSet)
+        // 默认锁死发型：仅在玩家主动于「发型」分类试穿时才切换发型，穿套装绝不改动原有发型。
+        if (scope == WardrobeApplyScope.Hair)
         {
             hairId = ResolveHairTargetId(mod, preferredRaceCode);
             if (hairId > 0)
@@ -770,6 +908,9 @@ public sealed partial class WardrobeSlotService : IDisposable
 
     /// <summary>放弃衣橱会话：清除临时层、还原提交前备份的正式合集状态，并把外观还原到试穿前。</summary>
     public bool RestoreBeforeWardrobe(out string feedback)
+        => RestoreBeforeWardrobe(out feedback, forceOverwriteExternal: false);
+
+    public bool RestoreBeforeWardrobe(out string feedback, bool forceOverwriteExternal)
     {
         _sessionDepth++;
         try
@@ -777,6 +918,31 @@ public sealed partial class WardrobeSlotService : IDisposable
             bool hasSession = _activeTempMods.Count > 0 || _beforeWardrobeMods.Count > 0 || !string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer);
             if (!hasSession) { feedback = "当前没有进行中的散件试穿会话。"; return false; }
             if (_autoCapture.IsRunning) { feedback = "正在自动拍图，请等结束后再还原外观。"; return false; }
+
+            var currentKey = GetCurrentCharacterKey();
+            if (!string.IsNullOrWhiteSpace(currentKey)
+                && !string.IsNullOrWhiteSpace(_beforeWardrobeCharacterKey)
+                && !string.Equals(currentKey, _beforeWardrobeCharacterKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _beforeWardrobeGlamourer = null;
+                _lastAppliedGlamourerState = null;
+                _beforeWardrobeCharacterKey = null;
+                feedback = "检测到已切换角色，已跳过旧角色的外观快照还原以防串用。";
+                return false;
+            }
+
+            if (!forceOverwriteExternal
+                && !string.IsNullOrWhiteSpace(_lastAppliedGlamourerState)
+                && _appearance.IsAvailable)
+            {
+                var liveState = _appearance.CapturePlayerStateBase64();
+                if (!string.IsNullOrWhiteSpace(liveState)
+                    && !string.Equals(liveState, _lastAppliedGlamourerState, StringComparison.Ordinal))
+                {
+                    feedback = "检测到你在 Glamourer 中手动修改了外观，已停止自动还原以防覆盖（如需强行还原请再次确认）。";
+                    return false;
+                }
+            }
 
             _pendingReapply = PendingReapply.None;
             _pendingReapplyAtUtc = default;
@@ -824,6 +990,8 @@ public sealed partial class WardrobeSlotService : IDisposable
                 // 还原散件前外观时，同时撤销 ModAtlas 施加的临时高跟；SimpleHeels 自己的原生规则仍保留。
                 _simpleHeels?.ClearOwnedOverride();
                 _beforeWardrobeGlamourer = null;
+                _beforeWardrobeCharacterKey = null;
+                _lastAppliedGlamourerState = null;
                 _beforeWardrobeMods.Clear();
                 _history.Clear();
                 _showingPrevious = false;
@@ -935,6 +1103,7 @@ public sealed partial class WardrobeSlotService : IDisposable
             if (kind == PendingReapply.ModScoped && mod != null)
             {
                 var summary = ApplyScopedAppearance(mod, scope, race, activeItems, out var detail);
+                if (_appearance.IsAvailable) _lastAppliedGlamourerState = _appearance.CapturePlayerStateBase64();
                 _log.Information($"[Mixwell] [衣橱散件] 450ms 补穿 scope={scope} mod={mod.DirectoryName} ok={summary.AllSucceeded} detail=[{detail}]");
             }
             else if (kind == PendingReapply.RestoreFull && !string.IsNullOrWhiteSpace(restoreState))
