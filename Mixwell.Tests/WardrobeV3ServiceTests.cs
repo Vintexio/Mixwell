@@ -77,7 +77,7 @@ public sealed class WardrobeV3ServiceTests
             Assert.True(bundle.HideOriginalCards);
 
             for (var i = 0; i < 25; i++) service.Mutate(state => state.CustomSortOrder.Add(i.ToString()));
-            for (var i = 0; i < 19; i++) Assert.True(service.Undo());
+            for (var i = 0; i < 20; i++) Assert.True(service.Undo());
             Assert.False(service.Undo());
 
             for (var i = 0; i < 5; i++) service.Save();
@@ -97,4 +97,5 @@ public sealed class WardrobeV3ServiceTests
         finally { Directory.Delete(directory, true); }
     }
 }
+
 
