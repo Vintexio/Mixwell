@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Dalamud.Game.Command;
@@ -50,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly InboxWindow _inboxWindow;
     private readonly SettingsWindow _settingsWindow;
     private readonly CaptureOverlayWindow _captureOverlayWindow;
+    private readonly MinimalWardrobeWindow _minimalWardrobeWindow;
 
     // 防抖配置落盘（避免滑条拖动或连续输入时每帧同步写盘导致 [HITCH]）
     private readonly object _saveConfigLock = new();
@@ -203,11 +204,13 @@ public sealed class Plugin : IDalamudPlugin
             scheduleSaveConfig: ScheduleSaveConfig);
 
         _captureOverlayWindow = new CaptureOverlayWindow(_config, _autoCapture);
+        _minimalWardrobeWindow = new MinimalWardrobeWindow(_config, _indexService, _wardrobe, SaveConfig);
 
         _windowSystem.AddWindow(_mainWindow);
         _windowSystem.AddWindow(_inboxWindow);
         _windowSystem.AddWindow(_settingsWindow);
         _windowSystem.AddWindow(_captureOverlayWindow);
+        _windowSystem.AddWindow(_minimalWardrobeWindow);
 
         _pi.UiBuilder.Draw += _windowSystem.Draw;
         _pi.UiBuilder.OpenMainUi += ToggleMainWindow;
@@ -248,7 +251,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void ToggleMainWindow()
     {
-        _mainWindow.IsOpen = !_mainWindow.IsOpen;
+        _minimalWardrobeWindow.IsOpen = !_minimalWardrobeWindow.IsOpen;
         if (_mainWindow.IsOpen)
             _indexService.RefreshLivePenumbraStatesAndConflicts();
     }
@@ -368,3 +371,4 @@ public sealed class Plugin : IDalamudPlugin
         _modSource.Dispose();
     }
 }
+
