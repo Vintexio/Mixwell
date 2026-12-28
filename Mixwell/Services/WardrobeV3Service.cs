@@ -19,8 +19,11 @@ public sealed class WardrobeV3Service {
  public string ResolveSubcategory(string dir,string text){if(State.SubcategoryOverrides.TryGetValue(dir,out var x))return x;var c=State.CustomCategories.FirstOrDefault(c=>!c.IsDeleted&&c.Keywords.Any(k=>text.Contains(k,StringComparison.OrdinalIgnoreCase)));return c?.Name??string.Empty;}
  public void SetHidden(string dir,bool hidden)=>Mutate(s=>{if(hidden)s.HiddenModDirs.Add(dir);else s.HiddenModDirs.Remove(dir);});
  public void SetIncluded(string dir,bool included)=>Mutate(s=>{if(included)s.WardrobeIncludedDirs.Add(dir);else s.WardrobeIncludedDirs.Remove(dir);});
+ public bool MoveCustomSortOrder(string dir,int targetIndex){var from=State.CustomSortOrder.FindIndex(x=>string.Equals(x,dir,StringComparison.OrdinalIgnoreCase));if(from<0||targetIndex<0||targetIndex>=State.CustomSortOrder.Count)return false;Mutate(state=>{var value=state.CustomSortOrder[from];state.CustomSortOrder.RemoveAt(from);state.CustomSortOrder.Insert(targetIndex,value);});return true;}
  public void SetModInCustomCategory(string categoryId,string modDir,bool included)=>Mutate(s=>{var c=s.CustomCategories.FirstOrDefault(x=>x.Id==categoryId);if(c==null)return;if(included)c.ModDirs.Add(modDir);else c.ModDirs.Remove(modDir);});
  public void SetSubcategory(string dir,string category)=>Mutate(s=>s.SubcategoryOverrides[dir]=category);
  public void SetSlotVisibility(string dir,string slot,bool visible)=>Mutate(s=>{if(!s.SlotVisibilityOverrides.TryGetValue(dir,out var x))s.SlotVisibilityOverrides[dir]=x=new(); if(visible)x.Add(slot);else x.Remove(slot);});
 }
+
+
 

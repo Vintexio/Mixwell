@@ -109,7 +109,24 @@ public sealed class WardrobeV3ServiceTests
         }
         finally { Directory.Delete(directory, true); }
     }
-}
+'    [Fact]
+    public void CustomSortAndCategoryMoveAreAtomic()
+    {
+        var service = New(out var directory);
+        try
+        {
+            var category = service.AddCategory("Favorites");
+            service.Mutate(state => state.CustomSortOrder.AddRange(new[] { "a", "b", "c" }));
+            Assert.True(service.MoveCustomSortOrder("c", 0));
+            Assert.Equal(new[] { "c", "a", "b" }, service.State.CustomSortOrder);
+            Assert.False(service.MoveCustomSortOrder("missing", 0));
+            service.SetModInCustomCategory(category.Id, "c", true);
+            Assert.Contains("c", service.State.CustomCategories[0].ModDirs);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+'}
+
 
 
 
