@@ -127,7 +127,7 @@ public sealed class PresetService : IDisposable
     private static string PreviewKey(string id) => $"preset_{id}";
 
     /// <summary>捕获当前外观、实时 Penumbra 状态并保存；随后由 Tick 无干扰抓拍全身封面。</summary>
-    public ModPreset? SaveCurrentOutfit(string name, out string feedback)
+    public ModPreset? SaveCurrentOutfit(string name, out string feedback) => SaveCurrentOutfit(name, true, out feedback);\n\n    public ModPreset? SaveCurrentOutfit(string name, bool includeHair, out string feedback)
     {
         name = (name ?? string.Empty).Trim();
         if (name.Length == 0)
@@ -1156,3 +1156,4 @@ public sealed class PresetService : IDisposable
         }
     }
 }
+

@@ -1348,7 +1348,7 @@ public sealed class MinimalWardrobeWindow : Window
             ImGui.Spacing();
             if (ImGui.Button("保存", new Vector2(Theme.Scale(88f), 0)) && !string.IsNullOrWhiteSpace(_savePresetName))
             {
-                _presetService.SaveCurrentOutfit(_savePresetName.Trim(), out var fb);
+                _presetService.SaveCurrentOutfit(_savePresetName.Trim(), _savePresetIncludeHair, out var fb);
                 ShowToast(fb);
                 ImGui.CloseCurrentPopup();
             }
@@ -1485,6 +1485,7 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.TextColored(color, text);
     }
 }
+
 
 
 
