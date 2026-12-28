@@ -9,6 +9,14 @@ public sealed class WardrobeV3Service {
  public void Mutate(Action<WardrobeV3State> action){undo.Push(JsonConvert.SerializeObject(State)); while(undo.Count>UndoCapacity){var a=undo.ToArray();undo.Clear();foreach(var x in a.Take(UndoCapacity))undo.Push(x);} action(State); Save();}
  public bool Undo(){if(undo.Count==0)return false; var restored=JsonConvert.DeserializeObject<WardrobeV3State>(undo.Pop())!; foreach(var p in typeof(WardrobeV3State).GetProperties()){p.SetValue(State,p.GetValue(restored));} Save(); return true;}
  public IEnumerable<string> DetectNew(IEnumerable<string> dirs){var fresh=dirs.Where(d=>State.KnownPenumbraDirs.Add(d)).ToList(); Save(); return fresh;}
+ public WardrobeV3Category AddCategory(string name){WardrobeV3Category c=null!; Mutate(s=>{c=new WardrobeV3Category{Name=name};s.CustomCategories.Add(c);});return c;}
+ public bool RenameCategory(string id,string name){var c=State.CustomCategories.FirstOrDefault(x=>x.Id==id);if(c==null)return false;Mutate(_=>c.Name=name);return true;}
+ public bool MoveCategory(string id,int delta){var i=State.CustomCategories.FindIndex(x=>x.Id==id);var j=i+delta;if(i<0||j<0||j>=State.CustomCategories.Count)return false;Mutate(s=>{var x=s.CustomCategories[i];s.CustomCategories.RemoveAt(i);s.CustomCategories.Insert(j,x);});return true;}
+ public bool DeleteCategory(string id)=>SetCategoryDeleted(id,true);
+ public bool RestoreCategory(string id)=>SetCategoryDeleted(id,false);
+ bool SetCategoryDeleted(string id,bool deleted){var c=State.CustomCategories.FirstOrDefault(x=>x.Id==id);if(c==null)return false;Mutate(_=>c.IsDeleted=deleted);return true;}
+ public WardrobeV3Bundle MergeBundle(string name,IEnumerable<string> dirs,bool hideOriginal){WardrobeV3Bundle b=null!;Mutate(s=>{b=new WardrobeV3Bundle{Name=name,ModDirs=dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),HideOriginalCards=hideOriginal};s.Bundles.Add(b);if(hideOriginal)foreach(var d in b.ModDirs)s.HiddenModDirs.Add(d);});return b;}
+ public string ResolveSubcategory(string dir,string text){if(State.SubcategoryOverrides.TryGetValue(dir,out var x))return x;var c=State.CustomCategories.FirstOrDefault(c=>!c.IsDeleted&&c.Keywords.Any(k=>text.Contains(k,StringComparison.OrdinalIgnoreCase)));return c?.Name??string.Empty;}
  public void SetHidden(string dir,bool hidden)=>Mutate(s=>{if(hidden)s.HiddenModDirs.Add(dir);else s.HiddenModDirs.Remove(dir);});
  public void SetIncluded(string dir,bool included)=>Mutate(s=>{if(included)s.WardrobeIncludedDirs.Add(dir);else s.WardrobeIncludedDirs.Remove(dir);});
  public void SetSubcategory(string dir,string category)=>Mutate(s=>s.SubcategoryOverrides[dir]=category);
