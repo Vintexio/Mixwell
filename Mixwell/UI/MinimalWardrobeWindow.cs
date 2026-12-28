@@ -393,15 +393,16 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.InputTextWithHint("##SearchMod", "搜索衣服、作者或标签...", ref _search, 128);
 
         ImGui.SameLine(0, gap);
-        if (_favoritesOnly)
+        bool wasFavoritesOnly = _favoritesOnly;
+        if (wasFavoritesOnly)
         {
             ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
             ImGui.PushStyleColor(ImGuiCol.Border, Theme.ColGold);
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColGold);
         }
-        if (ImGui.Button(_favoritesOnly ? "★ 收藏" : "☆ 收藏", new Vector2(favW, 0)))
+        if (ImGui.Button(wasFavoritesOnly ? "★ 收藏" : "☆ 收藏", new Vector2(favW, 0)))
             _favoritesOnly = !_favoritesOnly;
-        if (_favoritesOnly) ImGui.PopStyleColor(3);
+        if (wasFavoritesOnly) ImGui.PopStyleColor(3);
 
         ImGui.SameLine(0, gap);
         ImGui.SetNextItemWidth(sortW);
@@ -409,18 +410,19 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.Combo("##SortCombo", ref _sortMode, sortNames, sortNames.Length);
 
         ImGui.SameLine(0, gap);
-        if (_batchMode)
+        bool wasBatchMode = _batchMode;
+        if (wasBatchMode)
         {
             ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
             ImGui.PushStyleColor(ImGuiCol.Border, Theme.ColCyan);
             ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColCyan);
         }
-        if (ImGui.Button(_batchMode ? "退出多选" : "多选整理", new Vector2(batchW, 0)))
+        if (ImGui.Button(wasBatchMode ? "退出多选" : "多选整理", new Vector2(batchW, 0)))
         {
             _batchMode = !_batchMode;
             if (!_batchMode) _batchSelected.Clear();
         }
-        if (_batchMode) ImGui.PopStyleColor(3);
+        if (wasBatchMode) ImGui.PopStyleColor(3);
 
         ImGui.SameLine(0, gap);
         string densityLabel = _gridColumns switch { 2 => "大图 2列", 4 => "紧凑 4列", _ => "标准 3列" };
