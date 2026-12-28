@@ -72,7 +72,7 @@ public sealed class WardrobeV3ServiceTests
             Assert.Equal(new[] { "new" }, service.DetectNew(new[] { "new" }));
             service.SetSubcategory("mod", "Manual");
             service.SetSlotVisibility("mod", "Body", true);
-            service.Mutate(state => { state.ModSavedOptions["mod"] = new() { "opt" }; state.CustomSortOrder.Add("mod"); state.SidebarOnRight = true; });
+            service.Mutate(state => { state.ModSavedOptions["mod"] = new() { ["group"] = new() { "opt" } }; state.CustomSortOrder.Add("mod"); state.SidebarOnRight = true; });
             var bundle = service.MergeBundle("Merged", new[] { "mod" }, true);
             Assert.True(bundle.HideOriginalCards);
 
@@ -90,12 +90,13 @@ public sealed class WardrobeV3ServiceTests
             Assert.Equal("Manual", loaded.State.SubcategoryOverrides["mod"]);
             Assert.Contains("Body", loaded.State.SlotVisibilityOverrides["mod"]);
             Assert.Equal("Merged", loaded.State.Bundles[0].Name);
-            Assert.Equal(new[] { "opt" }, loaded.State.ModSavedOptions["mod"]);
+            Assert.Equal(new[] { "opt" }, loaded.State.ModSavedOptions["mod"]["group"]);
             Assert.Contains("mod", loaded.State.CustomSortOrder);
             Assert.True(loaded.State.SidebarOnRight);
         }
         finally { Directory.Delete(directory, true); }
     }
 }
+
 
 

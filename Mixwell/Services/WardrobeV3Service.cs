@@ -3,12 +3,12 @@ namespace ModAtlas.Services;
 public sealed class WardrobeV3Service {
  public WardrobeV3State State {get;} public const int UndoCapacity=20; readonly string path; readonly Stack<string> undo=new();
  public WardrobeV3Service(string dataDirectory){Directory.CreateDirectory(dataDirectory); path=Path.Combine(dataDirectory,"wardrobe_v3.json"); State=Load();}
- WardrobeV3State Load(){if(!File.Exists(path))return new(); try{return JsonConvert.DeserializeObject<WardrobeV3State>(File.ReadAllText(path))??new();}catch{return new();}}
+ WardrobeV3State Load(){foreach(var candidate in new[]{path,path+".bak",path+".bak2",path+".bak3"}){if(!File.Exists(candidate))continue;try{return JsonConvert.DeserializeObject<WardrobeV3State>(File.ReadAllText(candidate))??new();}catch{}}return new();}
  public void Save(){Rotate(); File.WriteAllText(path,JsonConvert.SerializeObject(State,Formatting.Indented));}
  void Rotate(){if(!File.Exists(path))return; if(File.Exists(path+".bak3"))File.Delete(path+".bak3"); if(File.Exists(path+".bak2"))File.Move(path+".bak2",path+".bak3"); if(File.Exists(path+".bak"))File.Move(path+".bak",path+".bak2"); File.Copy(path,path+".bak",true);}
- public void Mutate(Action<WardrobeV3State> action){undo.Push(JsonConvert.SerializeObject(State)); while(undo.Count>UndoCapacity){var a=undo.ToArray();undo.Clear();foreach(var x in a.Take(UndoCapacity))undo.Push(x);} action(State); Save();}
+ public void Mutate(Action<WardrobeV3State> action){undo.Push(JsonConvert.SerializeObject(State)); while(undo.Count>UndoCapacity){var a=undo.ToArray().Take(UndoCapacity).Reverse().ToArray();undo.Clear();foreach(var x in a)undo.Push(x);} action(State); Save();}
  public bool Undo(){if(undo.Count==0)return false; var restored=JsonConvert.DeserializeObject<WardrobeV3State>(undo.Pop())!; foreach(var p in typeof(WardrobeV3State).GetProperties()){p.SetValue(State,p.GetValue(restored));} Save(); return true;}
- public IEnumerable<string> DetectNew(IEnumerable<string> dirs){var fresh=dirs.Where(d=>State.KnownPenumbraDirs.Add(d)).ToList(); Save(); return fresh;}
+ public IEnumerable<string> GetNewPenumbraDirs(IEnumerable<string> dirs)=>dirs.Where(d=>!State.KnownPenumbraDirs.Contains(d)).ToList(); public void AcknowledgePenumbraDirs(IEnumerable<string> dirs){Mutate(s=>{foreach(var d in dirs)s.KnownPenumbraDirs.Add(d);});} public IEnumerable<string> DetectNew(IEnumerable<string> dirs){var fresh=GetNewPenumbraDirs(dirs).ToList(); AcknowledgePenumbraDirs(fresh); return fresh;}
  public WardrobeV3Category AddCategory(string name){WardrobeV3Category c=null!; Mutate(s=>{c=new WardrobeV3Category{Name=name};s.CustomCategories.Add(c);});return c;}
  public bool RenameCategory(string id,string name){var c=State.CustomCategories.FirstOrDefault(x=>x.Id==id);if(c==null)return false;Mutate(_=>c.Name=name);return true;}
  public bool MoveCategory(string id,int delta){var i=State.CustomCategories.FindIndex(x=>x.Id==id);var j=i+delta;if(i<0||j<0||j>=State.CustomCategories.Count)return false;Mutate(s=>{var x=s.CustomCategories[i];s.CustomCategories.RemoveAt(i);s.CustomCategories.Insert(j,x);});return true;}
@@ -19,6 +19,7 @@ public sealed class WardrobeV3Service {
  public string ResolveSubcategory(string dir,string text){if(State.SubcategoryOverrides.TryGetValue(dir,out var x))return x;var c=State.CustomCategories.FirstOrDefault(c=>!c.IsDeleted&&c.Keywords.Any(k=>text.Contains(k,StringComparison.OrdinalIgnoreCase)));return c?.Name??string.Empty;}
  public void SetHidden(string dir,bool hidden)=>Mutate(s=>{if(hidden)s.HiddenModDirs.Add(dir);else s.HiddenModDirs.Remove(dir);});
  public void SetIncluded(string dir,bool included)=>Mutate(s=>{if(included)s.WardrobeIncludedDirs.Add(dir);else s.WardrobeIncludedDirs.Remove(dir);});
+ public void SetModInCustomCategory(string categoryId,string modDir,bool included)=>Mutate(s=>{var c=s.CustomCategories.FirstOrDefault(x=>x.Id==categoryId);if(c==null)return;if(included)c.ModDirs.Add(modDir);else c.ModDirs.Remove(modDir);});
  public void SetSubcategory(string dir,string category)=>Mutate(s=>s.SubcategoryOverrides[dir]=category);
  public void SetSlotVisibility(string dir,string slot,bool visible)=>Mutate(s=>{if(!s.SlotVisibilityOverrides.TryGetValue(dir,out var x))s.SlotVisibilityOverrides[dir]=x=new(); if(visible)x.Add(slot);else x.Remove(slot);});
 }
