@@ -50,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly InboxWindow _inboxWindow;
     private readonly SettingsWindow _settingsWindow;
     private readonly CaptureOverlayWindow _captureOverlayWindow;
+    private readonly WardrobeV3Service _wardrobeV3;
     private readonly MinimalWardrobeWindow _minimalWardrobeWindow;
 
     // 防抖配置落盘（避免滑条拖动或连续输入时每帧同步写盘导致 [HITCH]）
@@ -204,7 +205,19 @@ public sealed class Plugin : IDalamudPlugin
             scheduleSaveConfig: ScheduleSaveConfig);
 
         _captureOverlayWindow = new CaptureOverlayWindow(_config, _autoCapture);
-        _minimalWardrobeWindow = new MinimalWardrobeWindow(_config, _indexService, _wardrobe, SaveConfig, new WardrobeV3Service(dataDir));
+        _wardrobeV3 = new WardrobeV3Service(dataDir);
+        _minimalWardrobeWindow = new MinimalWardrobeWindow(
+            _config,
+            _indexService,
+            _previewCache,
+            _wardrobe,
+            _autoCapture,
+            _presetService,
+            _appearance,
+            objectTable,
+            _wardrobeV3,
+            SaveConfig,
+            () => _mainWindow.IsOpen = true);
 
         _windowSystem.AddWindow(_mainWindow);
         _windowSystem.AddWindow(_inboxWindow);
@@ -252,7 +265,7 @@ public sealed class Plugin : IDalamudPlugin
     private void ToggleMainWindow()
     {
         _minimalWardrobeWindow.IsOpen = !_minimalWardrobeWindow.IsOpen;
-        if (_mainWindow.IsOpen)
+        if (_minimalWardrobeWindow.IsOpen)
             _indexService.RefreshLivePenumbraStatesAndConflicts();
     }
 

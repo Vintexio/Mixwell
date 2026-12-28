@@ -182,6 +182,8 @@ public class CharacterCard
     /// <summary>绑定的 Customize+ 身材预设 UniqueId；空表示不绑定。</summary>
     public string CustomizePlusProfileId { get; set; } = string.Empty;
     public string CustomizePlusProfileName { get; set; } = string.Empty;
+    /// <summary>角色卡底层（优先级 500）绑定的 Mod 目录（面雕/耳尾/底模/妆容等）。</summary>
+    public List<string> BoundModDirs { get; set; } = new();
 }
 
 /// <summary>
