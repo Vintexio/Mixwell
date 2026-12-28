@@ -132,7 +132,8 @@ public class ModPreset
     public bool IncludeWeapon { get; set; } = false;
 
     /// <summary>鏄惁浠?Glamourer 璁捐瀵煎叆锛堜粎澧為噺鍚敤/鎻愭潈鍖归厤 Mod 骞跺彧搴旂敤璁捐涓嬀閫?Apply 鐨勯儴浣嶏紝涓嶆壒閲忓叧闂韩涓婂叾浠?Mod锛夈€?/summary>
-    public bool IsGlamourerImport { get; set; }\n    public bool IncludeHair { get; set; } = true;
+    public bool IsGlamourerImport { get; set; }
+    public bool IncludeHair { get; set; } = true;
 
     /// <summary>鐢ㄦ埛宸插湪姝т箟鎸戦€夊脊绐椾腑鎵嬪姩纭骞跺啓鍏ヨ棰勮鐨勭簿纭?Mod 鍒楄〃锛涗负 true 鏃剁洿鎺ユ寜 EnabledMods 搴旂敤锛屼笉鍐嶅弽鏌ョ寽娴嬨€?/summary>
     public bool IsUserConfirmedMods { get; set; }
@@ -237,4 +238,5 @@ public class InboxPackageVariant
     public string DisplayName { get; set; } = string.Empty;
     public bool Selected { get; set; } = true;
 }
+
 
