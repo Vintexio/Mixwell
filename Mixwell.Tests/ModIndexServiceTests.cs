@@ -1,4 +1,9 @@
+﻿using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Newtonsoft.Json.Linq;
 using ModAtlas.Core.Models;
 using ModAtlas.Services;
 using Xunit;
@@ -68,4 +73,30 @@ public sealed class ModIndexServiceTests
     {
         Assert.Equal(expected, ModIndexService.IsLikelyPreviewSourcePath(path, modDir));
     }
+    [Fact]
+    public void ParseSingleModTopLevelOnly_PreservesAllCoreModelAndMaterialPaths()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mixwell-path-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var files = new JObject();
+            for (var i = 0; i < 200; i++)
+            {
+                files[$"chara/human/c0101/obj/body/b{i:D4}.mdl"] = "";
+                files[$"chara/human/c0101/obj/body/m{i:D4}.mtrl"] = "";
+                files[$"chara/human/c0101/obj/body/t{i:D4}.tex"] = "";
+            }
+            File.WriteAllText(Path.Combine(dir, "meta.json"), new JObject { ["Name"] = "Test", ["DefaultData"] = new JObject { ["Files"] = files } }.ToString());
+            var method = typeof(ModIndexService).GetMethod("ParseSingleModTopLevelOnly", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var entry = (ModEntry)method.Invoke(null, new object[] { dir, "Test", Directory.GetLastWriteTimeUtc(dir) })!;
+            Assert.Equal(400, entry.ReplacedGamePaths.Count(p => p.EndsWith(".mdl") || p.EndsWith(".mtrl")));
+            Assert.Equal(400, entry.ReplacedGamePaths.Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
 }
+
+
+

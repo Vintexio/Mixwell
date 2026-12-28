@@ -746,12 +746,16 @@ public sealed class ModIndexService : IDisposable
         }
 
         // 优先保留 .mdl / .mtrl 路径用于装备部位与 Lumina 反查，防止海量 .tex 占满上限
-        entry.ReplacedGamePaths = replacedPaths
-            .OrderByDescending(p => p.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) ? 2 : p.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-            .Take(160)
-            .ToList();
+        // Keep every core model/material path. Limit auxiliary paths to preserve scan performance.
+        var corePaths = replacedPaths.Where(IsCoreModelOrMaterialPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        var auxiliaryLimit = Math.Max(0, 160 - corePaths.Count);
+        var auxiliaryPaths = replacedPaths.Where(p => !IsCoreModelOrMaterialPath(p)).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).Take(auxiliaryLimit);
+        corePaths.AddRange(auxiliaryPaths);
+        entry.ReplacedGamePaths = corePaths;
         return entry;
     }
+
+    private static bool IsCoreModelOrMaterialPath(string path) => path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase);
 
     private static void ExtractFilesAndSwaps(JObject container, HashSet<string> target)
     {
