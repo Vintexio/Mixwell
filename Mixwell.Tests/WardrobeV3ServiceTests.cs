@@ -96,7 +96,6 @@ public sealed class WardrobeV3ServiceTests
         }
         finally { Directory.Delete(directory, true); }
     }
-'
     [Fact]
     public void MergeBundlePreservesSavedModOrder()
     {
@@ -110,8 +109,7 @@ public sealed class WardrobeV3ServiceTests
         }
         finally { Directory.Delete(directory, true); }
     }
-'}
-
+}
 
 
 
