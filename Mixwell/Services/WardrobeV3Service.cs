@@ -5,7 +5,7 @@ public sealed class WardrobeV3Service {
  public WardrobeV3Service(string dataDirectory){Directory.CreateDirectory(dataDirectory); path=Path.Combine(dataDirectory,"wardrobe_v3.json"); State=Load();}
  WardrobeV3State Load(){if(!File.Exists(path))return new(); try{return JsonConvert.DeserializeObject<WardrobeV3State>(File.ReadAllText(path))??new();}catch{return new();}}
  public void Save(){Rotate(); File.WriteAllText(path,JsonConvert.SerializeObject(State,Formatting.Indented));}
- void Rotate(){if(File.Exists(path+".bak2"))File.Delete(path+".bak2"); if(File.Exists(path+".bak"))File.Move(path,path+".bak2");}
+ void Rotate(){if(!File.Exists(path))return; if(File.Exists(path+".bak3"))File.Delete(path+".bak3"); if(File.Exists(path+".bak2"))File.Move(path+".bak2",path+".bak3"); if(File.Exists(path+".bak"))File.Move(path+".bak",path+".bak2"); File.Copy(path,path+".bak",true);}
  public void Mutate(Action<WardrobeV3State> action){undo.Push(JsonConvert.SerializeObject(State)); while(undo.Count>UndoCapacity){var a=undo.ToArray();undo.Clear();foreach(var x in a.Take(UndoCapacity))undo.Push(x);} action(State); Save();}
  public bool Undo(){if(undo.Count==0)return false; var restored=JsonConvert.DeserializeObject<WardrobeV3State>(undo.Pop())!; foreach(var p in typeof(WardrobeV3State).GetProperties()){p.SetValue(State,p.GetValue(restored));} Save(); return true;}
  public IEnumerable<string> DetectNew(IEnumerable<string> dirs){var fresh=dirs.Where(d=>State.KnownPenumbraDirs.Add(d)).ToList(); Save(); return fresh;}
@@ -22,3 +22,4 @@ public sealed class WardrobeV3Service {
  public void SetSubcategory(string dir,string category)=>Mutate(s=>s.SubcategoryOverrides[dir]=category);
  public void SetSlotVisibility(string dir,string slot,bool visible)=>Mutate(s=>{if(!s.SlotVisibilityOverrides.TryGetValue(dir,out var x))s.SlotVisibilityOverrides[dir]=x=new(); if(visible)x.Add(slot);else x.Remove(slot);});
 }
+
