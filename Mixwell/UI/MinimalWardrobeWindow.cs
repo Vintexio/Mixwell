@@ -1373,7 +1373,8 @@ public sealed class MinimalWardrobeWindow : Window
                     RaceCode = raceCode,
                     RaceDisplayName = string.IsNullOrWhiteSpace(raceCode) ? string.Empty : RaceCatalog.GetRaceDisplayName(raceCode),
                     CustomizeJson = _appearance.CaptureCustomizeJson() ?? string.Empty,
-                    IncludeHair = true,\n                    BoundModDirs = bindingDirs,
+                    IncludeHair = true,
+                    BoundModDirs = bindingDirs,
                 };
                 _config.CharacterCards.Add(card);
                 _config.ActiveCharacterCardId = card.Id;
@@ -1484,5 +1485,6 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.TextColored(color, text);
     }
 }
+
 
 
