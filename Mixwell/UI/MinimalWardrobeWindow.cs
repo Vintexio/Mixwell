@@ -1341,7 +1341,10 @@ public sealed class MinimalWardrobeWindow : Window
         {
             ImGui.SetNextItemWidth(-1);
             ImGui.InputText("##SavePresetInput", ref _savePresetName, 64);
-            ImGui.Checkbox("同时保存当前发型", ref _savePresetIncludeHair);
+            ImGui.Checkbox("????????", ref _savePresetIncludeHair);
+            ImGui.TextDisabled("角色卡底模绑定（优先级500）");
+            var bindingDirs = new List<string>();
+            foreach (var dir in _config.NewImportedMods.Take(32)) { bool bind = false; if (ImGui.Checkbox("绑定 " + dir, ref bind)) { if (bind) bindingDirs.Add(dir); } }
             ImGui.Spacing();
             if (ImGui.Button("保存", new Vector2(Theme.Scale(88f), 0)) && !string.IsNullOrWhiteSpace(_savePresetName))
             {
@@ -1370,7 +1373,7 @@ public sealed class MinimalWardrobeWindow : Window
                     RaceCode = raceCode,
                     RaceDisplayName = string.IsNullOrWhiteSpace(raceCode) ? string.Empty : RaceCatalog.GetRaceDisplayName(raceCode),
                     CustomizeJson = _appearance.CaptureCustomizeJson() ?? string.Empty,
-                    IncludeHair = true,
+                    IncludeHair = true,\n                    BoundModDirs = bindingDirs,
                 };
                 _config.CharacterCards.Add(card);
                 _config.ActiveCharacterCardId = card.Id;
@@ -1481,4 +1484,5 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.TextColored(color, text);
     }
 }
+
 
