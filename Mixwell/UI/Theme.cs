@@ -1,0 +1,125 @@
+using System;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
+
+namespace ModAtlas.UI;
+
+/// <summary>
+/// Mixwell 3.0 纯视觉常量层（零业务逻辑）：
+/// 深蓝灰 + 青蓝高亮体系、4/8px 栅格系统、ABGR 转换与 DPI 缩放工具。
+/// </summary>
+public static class Theme
+{
+    // ── 核心色板（标准 RGB 十六进制）──
+    public const uint HexBg = 0x141D26;
+    public const uint HexChildBg = 0x111921;
+    public const uint HexPopupBg = 0x18232E;
+    public const uint HexCard = 0x1B2733;
+    public const uint HexCardHover = 0x223140;
+    public const uint HexCardPlaceholderTop = 0x192530;
+    public const uint HexCardPlaceholderBottom = 0x121B24;
+    public const uint HexBorder = 0x2A3B4C;
+    public const uint HexBorderHover = 0x3D556E;
+    public const uint HexCyan = 0x55CBE8;
+    public const uint HexCyanSoft = 0x1E3A47;
+    public const uint HexText = 0xE6EEF5;
+    public const uint HexMuted = 0x8FA3B8;
+    public const uint HexDarkText = 0x0E161E;
+    public const uint HexWarn = 0xF28C73;
+    public const uint HexBadgeBackdrop = 0x0B1218;
+
+    // ── 常用 Vector4 样式色 ──
+    public static readonly Vector4 ColBg = HexToVec4(HexBg, 0.96f);
+    public static readonly Vector4 ColChildBg = HexToVec4(HexChildBg, 0.78f);
+    public static readonly Vector4 ColPopupBg = HexToVec4(HexPopupBg, 0.98f);
+    public static readonly Vector4 ColCard = HexToVec4(HexCard, 1.0f);
+    public static readonly Vector4 ColCardHover = HexToVec4(HexCardHover, 1.0f);
+    public static readonly Vector4 ColBorder = HexToVec4(HexBorder, 1.0f);
+    public static readonly Vector4 ColBorderHover = HexToVec4(HexBorderHover, 1.0f);
+    public static readonly Vector4 ColCyan = HexToVec4(HexCyan, 1.0f);
+    public static readonly Vector4 ColCyanSoft = HexToVec4(HexCyanSoft, 1.0f);
+    public static readonly Vector4 ColText = HexToVec4(HexText, 1.0f);
+    public static readonly Vector4 ColMuted = HexToVec4(HexMuted, 1.0f);
+    public static readonly Vector4 ColDarkText = HexToVec4(HexDarkText, 1.0f);
+    public static readonly Vector4 ColWarn = HexToVec4(HexWarn, 1.0f);
+
+    // ── 4/8px 栅格与圆角（基础逻辑像素，使用前需 Scale）──
+    public const float Space4 = 4f;
+    public const float Space8 = 8f;
+    public const float Space12 = 12f;
+    public const float Space16 = 16f;
+    public const float CardGap = 10f;
+    public const float Rounding = 6f;
+    public const float WindowRounding = 8f;
+    public const float CardAspectRatio = 4f / 3f; // 宽:高 = 3:4 -> imgH = cardW * (4/3)
+    public const float CardTitleBarHeight = 32f;
+
+    public static float GlobalScale => Math.Max(0.5f, ImGuiHelpers.GlobalScale);
+
+    public static float Scale(float px) => MathF.Round(px * GlobalScale);
+
+    public static Vector2 Scale(float x, float y) => new(MathF.Round(x * GlobalScale), MathF.Round(y * GlobalScale));
+
+    public static float Snap(float v) => MathF.Round(v);
+
+    public static Vector2 Snap(Vector2 v) => new(MathF.Round(v.X), MathF.Round(v.Y));
+
+    /// <summary>
+    /// 将标准 RGB 十六进制（如 0x55CBE8）转为 ImGui DrawList 所需的 ABGR uint32。
+    /// </summary>
+    public static uint HexToU32(uint rgb, byte alpha = 0xFF)
+    {
+        uint r = (rgb >> 16) & 0xFF;
+        uint g = (rgb >> 8) & 0xFF;
+        uint b = rgb & 0xFF;
+        return ((uint)alpha << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    public static Vector4 HexToVec4(uint rgb, float alpha = 1.0f)
+    {
+        float r = ((rgb >> 16) & 0xFF) / 255f;
+        float g = ((rgb >> 8) & 0xFF) / 255f;
+        float b = (rgb & 0xFF) / 255f;
+        return new Vector4(r, g, b, Math.Clamp(alpha, 0f, 1f));
+    }
+
+    public static uint LerpU32(uint rgbA, uint rgbB, float t, byte alpha = 0xFF)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        byte r = (byte)MathF.Round(((rgbA >> 16) & 0xFF) + (((int)((rgbB >> 16) & 0xFF) - (int)((rgbA >> 16) & 0xFF)) * t));
+        byte g = (byte)MathF.Round(((rgbA >> 8) & 0xFF) + (((int)((rgbB >> 8) & 0xFF) - (int)((rgbA >> 8) & 0xFF)) * t));
+        byte b = (byte)MathF.Round((rgbA & 0xFF) + (((int)(rgbB & 0xFF) - (int)(rgbA & 0xFF)) * t));
+        return ((uint)alpha << 24) | ((uint)b << 16) | ((uint)g << 8) | r;
+    }
+
+    public static void PushWindowTheme()
+    {
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, ColBg);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, ColChildBg);
+        ImGui.PushStyleColor(ImGuiCol.PopupBg, ColPopupBg);
+        ImGui.PushStyleColor(ImGuiCol.Border, ColBorder);
+        ImGui.PushStyleColor(ImGuiCol.FrameBg, ColCard);
+        ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, ColCardHover);
+        ImGui.PushStyleColor(ImGuiCol.FrameBgActive, ColCyanSoft);
+        ImGui.PushStyleColor(ImGuiCol.Button, ColCard);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, ColCardHover);
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, ColCyanSoft);
+        ImGui.PushStyleColor(ImGuiCol.Header, ColCyanSoft);
+        ImGui.PushStyleColor(ImGuiCol.HeaderHovered, ColCardHover);
+        ImGui.PushStyleColor(ImGuiCol.Text, ColText);
+
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, Scale(WindowRounding));
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, Scale(Rounding));
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, Scale(Rounding));
+        ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, Scale(Rounding));
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Scale(Space12, Space12));
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Scale(Space8, Space8));
+    }
+
+    public static void PopWindowTheme()
+    {
+        ImGui.PopStyleVar(6);
+        ImGui.PopStyleColor(13);
+    }
+}
