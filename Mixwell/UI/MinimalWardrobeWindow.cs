@@ -217,16 +217,15 @@ public sealed class MinimalWardrobeWindow : Window
 
         DrawUnifiedHeader(newModCount);
 
-        // 内容区统一 12px 内边距
-        float pad = Theme.Scale(Theme.Space12);
+        // 内容区统一留白，不再叠加第二排工具栏，把 90% 画面留给衣服
+        float pad = Theme.Scale(Theme.Space16);
         ImGui.SetCursorPos(new Vector2(pad, Theme.Scale(Theme.HeaderHeight) + Theme.Scale(10f)));
         ImGui.BeginGroup();
 
         float contentW = ImGui.GetWindowWidth() - pad * 2f;
-        DrawSearchAndControlsRow(contentW);
 
         bool showToast = DateTime.UtcNow < _toastUntilUtc;
-        float footerHeight = (_wardrobe.HasTemporaryOutfit ? Theme.Scale(44f) : 0f)
+        float footerHeight = (_wardrobe.HasTemporaryOutfit ? Theme.Scale(46f) : 0f)
             + (_batchMode ? Theme.Scale(42f) : 0f)
             + (showToast ? Theme.Scale(36f) : 0f);
         float mainHeight = Math.Max(Theme.Scale(220f), ImGui.GetWindowHeight() - ImGui.GetCursorPosY() - footerHeight - pad);
@@ -268,7 +267,7 @@ public sealed class MinimalWardrobeWindow : Window
     }
 
     /// <summary>
-    /// AeroFlight / POV+ 风格一体化深色顶栏（隐藏原生红棕色标题栏，支持整条拖拽，高频入口一目了然）。
+    /// 高定试衣间单行极简浮空顶栏：左侧角色切换，中间柔润搜索，右侧极轻图标操作，整条空白处可拖拽。
     /// </summary>
     private void DrawUnifiedHeader(int newModCount)
     {
@@ -279,36 +278,29 @@ public sealed class MinimalWardrobeWindow : Window
 
         var hMin = Theme.Snap(winPos);
         var hMax = Theme.Snap(new Vector2(winPos.X + winW, winPos.Y + headerH));
-        dl.AddRectFilled(hMin, hMax, Theme.HexToU32(Theme.HexHeaderBg), Theme.Scale(Theme.WindowRounding), ImDrawFlags.RoundCornersTop);
-        dl.AddLine(new Vector2(hMin.X, hMax.Y), new Vector2(hMax.X, hMax.Y), Theme.HexToU32(Theme.HexBorder), 1f);
+        dl.AddRectFilled(hMin, hMax, Theme.HexToU32(Theme.HexHeaderBg, 0xCC), Theme.Scale(Theme.WindowRounding), ImDrawFlags.RoundCornersTop);
+        dl.AddLine(new Vector2(hMin.X + Theme.Scale(16f), hMax.Y), new Vector2(hMax.X - Theme.Scale(16f), hMax.Y), Theme.HexToU32(Theme.HexBorderSubtle, 0x99), 1f);
 
-        float padX = Theme.Scale(14f);
+        // 整条顶栏背景可拖拽窗口
+        ImGui.SetCursorScreenPos(hMin);
+        ImGui.InvisibleButton("##HeaderDragBg", new Vector2(winW, headerH));
+        ImGui.SetItemAllowOverlap();
+        if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+            ImGui.SetWindowPos(winPos + ImGui.GetIO().MouseDelta);
+
+        float padX = Theme.Scale(16f);
         float centerY = winPos.Y + headerH * 0.5f;
+        float ctrlY = Theme.Snap(centerY - Theme.Scale(15f));
+        float curX = winPos.X + padX;
 
-        // 左侧品牌图标 + 标题 + 版本
-        ImGui.PushFont(UiBuilder.IconFont);
-        string brandIcon = FontAwesomeIcon.Tshirt.ToIconString();
-        var biSz = ImGui.CalcTextSize(brandIcon);
-        dl.AddText(Theme.Snap(new Vector2(winPos.X + padX, centerY - biSz.Y * 0.5f)), Theme.HexToU32(Theme.HexCyan), brandIcon);
-        ImGui.PopFont();
-
-        float curX = winPos.X + padX + biSz.X + Theme.Scale(8f);
-        var titleSz = ImGui.CalcTextSize("Mixwell");
-        dl.AddText(Theme.Snap(new Vector2(curX, centerY - titleSz.Y * 0.5f)), Theme.HexToU32(Theme.HexText), "Mixwell");
-        curX += titleSz.X + Theme.Scale(6f);
-
-        var verSz = ImGui.CalcTextSize("3.0");
-        dl.AddText(Theme.Snap(new Vector2(curX, centerY - verSz.Y * 0.5f + Theme.Scale(1f))), Theme.HexToU32(Theme.HexDim), "3.0");
-        curX += verSz.X + Theme.Scale(14f);
-
-        // 角色卡快速下拉
+        // 角色卡下拉（极简直接作为试衣间主角入口）
         var activeCard = _config.CharacterCards.FirstOrDefault(c => string.Equals(c.Id, _config.ActiveCharacterCardId, StringComparison.OrdinalIgnoreCase));
         string cardLabel = activeCard != null
             ? $"{activeCard.Name} · {(string.IsNullOrWhiteSpace(activeCard.RaceDisplayName) ? "角色卡" : activeCard.RaceDisplayName)}"
-            : "当前角色";
+            : "Mixwell 试衣间";
 
-        float comboW = Theme.Scale(184f);
-        ImGui.SetCursorScreenPos(Theme.Snap(new Vector2(curX, centerY - Theme.Scale(14f))));
+        float comboW = Theme.Scale(168f);
+        ImGui.SetCursorScreenPos(new Vector2(curX, ctrlY + Theme.Scale(1f)));
         ImGui.SetNextItemWidth(comboW);
         if (ImGui.BeginCombo("##CharCardCombo", cardLabel))
         {
@@ -334,90 +326,78 @@ public sealed class MinimalWardrobeWindow : Window
             }
             ImGui.EndCombo();
         }
-        curX += comboW + Theme.Scale(10f);
+        curX += comboW + Theme.Scale(12f);
 
-        // 右侧常驻高频按钮（收录、我的搭配、设置、关闭），一目了然不藏深
-        float btnGap = Theme.Scale(8f);
-        float closeW = Theme.Scale(28f);
-        float settingsW = Theme.Scale(68f);
-        float presetsW = Theme.Scale(92f);
-        float importW = Theme.Scale(76f);
-        float rightTotalW = importW + presetsW + settingsW + closeW + btnGap * 3f + padX;
-        float rightStartX = Math.Max(curX + Theme.Scale(12f), winPos.X + winW - rightTotalW);
+        // 右侧极简操作组
+        float btnGap = Theme.Scale(6f);
+        float rightGroupW = Theme.Scale(268f);
+        float rightStartX = Math.Max(curX + Theme.Scale(120f), winPos.X + winW - rightGroupW - padX);
+        float searchW = Math.Max(Theme.Scale(110f), rightStartX - curX - Theme.Scale(14f));
 
-        // 中间留白支持按住左键拖动窗口
-        float dragW = Math.Max(0f, rightStartX - curX - Theme.Scale(8f));
-        if (dragW > Theme.Scale(16f))
+        // 中间柔润搜索框
+        ImGui.SetCursorScreenPos(new Vector2(curX, ctrlY + Theme.Scale(1f)));
+        ImGui.SetNextItemWidth(searchW);
+        ImGui.InputTextWithHint("##SearchMod", "搜索衣橱...", ref _search, 128);
+
+        // 右侧：收藏星标 + 搭配 + 收录 + 更多菜单 + 关闭
+        ImGui.SetCursorScreenPos(new Vector2(rightStartX, ctrlY));
+        if (ModCardWidget.DrawHeaderPillButton("fav", FontAwesomeIcon.Star, string.Empty, active: _favoritesOnly, ghost: true))
+            _favoritesOnly = !_favoritesOnly;
+        if (ImGui.IsItemHovered())
         {
-            ImGui.SetCursorScreenPos(new Vector2(curX, winPos.Y));
-            ImGui.InvisibleButton("##HeaderDragZone", new Vector2(dragW, headerH));
-            if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
-                ImGui.SetWindowPos(winPos + ImGui.GetIO().MouseDelta);
+            ImGui.BeginTooltip();
+            ImGui.TextUnformatted(_favoritesOnly ? "显示全部衣服" : "仅看收藏");
+            ImGui.EndTooltip();
         }
 
-        float btnY = Theme.Snap(centerY - Theme.Scale(14f));
-        ImGui.SetCursorScreenPos(new Vector2(rightStartX, btnY));
+        ImGui.SameLine(0, btnGap);
+        if (ModCardWidget.DrawHeaderPillButton("presets", FontAwesomeIcon.Bookmark, "搭配", ghost: true))
+            _openPresetsModal = true;
+
+        ImGui.SameLine(0, btnGap);
         if (ModCardWidget.DrawHeaderPillButton("import", FontAwesomeIcon.Plus, "收录", accentCyan: true, showNotifyDot: newModCount > 0))
             _openImportModal = true;
         if (ImGui.IsItemHovered())
         {
             ImGui.BeginTooltip();
-            ImGui.TextUnformatted(newModCount > 0 ? $"从 Penumbra 收录（发现 {newModCount} 个新安装 Mod）" : "从 Penumbra 挑选或批量收录衣服");
+            ImGui.TextUnformatted(newModCount > 0 ? $"从 Penumbra 收录（发现 {newModCount} 个新安装 Mod）" : "从 Penumbra 挑选衣服加入衣橱");
             ImGui.EndTooltip();
         }
 
         ImGui.SameLine(0, btnGap);
-        if (ModCardWidget.DrawHeaderPillButton("presets", FontAwesomeIcon.Bookmark, "我的搭配", ghost: true))
-            _openPresetsModal = true;
+        if (ModCardWidget.DrawHeaderPillButton("more", FontAwesomeIcon.EllipsisH, string.Empty, active: _batchMode, ghost: true))
+            ImGui.OpenPopup("##HeaderMoreMenu");
 
-        ImGui.SameLine(0, btnGap);
-        if (ModCardWidget.DrawHeaderPillButton("settings", FontAwesomeIcon.Cog, "设置", ghost: true))
-            _openSettingsModal = true;
+        if (ImGui.BeginPopup("##HeaderMoreMenu"))
+        {
+            if (ImGui.BeginMenu("排序方式"))
+            {
+                if (ImGui.MenuItem("最新导入", string.Empty, _sortMode == 0)) _sortMode = 0;
+                if (ImGui.MenuItem("名称 A-Z", string.Empty, _sortMode == 1)) _sortMode = 1;
+                if (ImGui.MenuItem("自定义排序", string.Empty, _sortMode == 2)) _sortMode = 2;
+                ImGui.EndMenu();
+            }
+            if (ImGui.BeginMenu("画廊尺寸"))
+            {
+                if (ImGui.MenuItem("大图（每行 2 件）", string.Empty, _gridColumns == 2)) _gridColumns = 2;
+                if (ImGui.MenuItem("标准（每行 3 件）", string.Empty, _gridColumns == 3)) _gridColumns = 3;
+                if (ImGui.MenuItem("紧凑（每行 4 件）", string.Empty, _gridColumns == 4)) _gridColumns = 4;
+                ImGui.EndMenu();
+            }
+            ImGui.Separator();
+            if (ImGui.MenuItem(_batchMode ? "退出多选整理" : "多选整理"))
+            {
+                _batchMode = !_batchMode;
+                if (!_batchMode) _batchSelected.Clear();
+            }
+            if (ImGui.MenuItem("衣橱设置")) _openSettingsModal = true;
+            if (ImGui.MenuItem("已隐藏回收站")) _openRecycleModal = true;
+            ImGui.EndPopup();
+        }
 
         ImGui.SameLine(0, btnGap);
         if (ModCardWidget.DrawHeaderPillButton("close", FontAwesomeIcon.Times, string.Empty, ghost: true))
             IsOpen = false;
-    }
-
-    private void DrawSearchAndControlsRow(float contentW)
-    {
-        float gap = Theme.Scale(6f);
-        float favW = Theme.Scale(68f);
-        float sortW = Theme.Scale(106f);
-        float batchW = Theme.Scale(82f);
-        float densityW = Theme.Scale(78f);
-        float rightW = favW + sortW + batchW + densityW + gap * 4f;
-        float searchW = Math.Max(Theme.Scale(180f), contentW - rightW);
-
-        ImGui.SetNextItemWidth(searchW);
-        ImGui.InputTextWithHint("##SearchMod", "搜索衣服、作者或标签...", ref _search, 128);
-
-        ImGui.SameLine(0, gap);
-        if (ModCardWidget.DrawHeaderPillButton("fav", FontAwesomeIcon.Star, "收藏", active: _favoritesOnly, ghost: true))
-            _favoritesOnly = !_favoritesOnly;
-
-        ImGui.SameLine(0, gap);
-        ImGui.SetNextItemWidth(sortW);
-        var sortNames = new[] { "最新导入", "名称 A-Z", "自定义排序" };
-        ImGui.Combo("##SortCombo", ref _sortMode, sortNames, sortNames.Length);
-
-        ImGui.SameLine(0, gap);
-        if (ModCardWidget.DrawHeaderPillButton("batch", FontAwesomeIcon.CheckSquare, _batchMode ? "退出多选" : "多选", active: _batchMode, ghost: true))
-        {
-            _batchMode = !_batchMode;
-            if (!_batchMode) _batchSelected.Clear();
-        }
-
-        ImGui.SameLine(0, gap);
-        string densityLabel = _gridColumns switch { 2 => "大图", 4 => "紧凑", _ => "标准" };
-        if (ModCardWidget.DrawHeaderPillButton("density", FontAwesomeIcon.Th, densityLabel, ghost: true))
-            _gridColumns = _gridColumns switch { 2 => 3, 3 => 4, _ => 2 };
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.BeginTooltip();
-            ImGui.TextUnformatted("点击切换卡片尺寸（2列大图 / 3列标准 / 4列紧凑）");
-            ImGui.EndTooltip();
-        }
     }
 
     private void DrawMainArea(IReadOnlyList<ModEntry> allEntries, float contentW, float height)
@@ -478,12 +458,11 @@ public sealed class MinimalWardrobeWindow : Window
         float itemW = Math.Max(Theme.Scale(60f), ImGui.GetContentRegionAvail().X);
         bool onRight = _v3.State.SidebarOnRight;
 
-        ImGui.TextColored(Theme.ColDim, "自动部位");
-        foreach (var (key, label, _, icon) in PrimarySlots)
+        foreach (var (key, label, _, _) in PrimarySlots)
         {
             bool active = _activeCustomCategoryId == null && _activePrimary == key;
             int count = key == "all" ? activeMods.Count : activeMods.Count(m => MatchesPrimarySlot(m, key));
-            if (ModCardWidget.DrawCategoryTab($"p_{key}", label, active, itemW, isSecondary: false, icon: icon, badgeCount: count, accentOnRight: onRight))
+            if (ModCardWidget.DrawCategoryTab($"p_{key}", label, active, itemW, isSecondary: false, icon: null, badgeCount: count, accentOnRight: onRight))
             {
                 _activePrimary = key;
                 _activeCustomCategoryId = null;
@@ -494,14 +473,13 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
-        ImGui.TextColored(Theme.ColDim, "自定义分类");
 
         var customCats = _v3.State.CustomCategories.Where(c => !c.IsDeleted).ToList();
         foreach (var cat in customCats)
         {
             bool active = _activeCustomCategoryId == cat.Id;
             int count = activeMods.Count(m => cat.ModDirs.Contains(m.DirectoryName));
-            if (ModCardWidget.DrawCategoryTab($"c_{cat.Id}", cat.Name, active, itemW, isSecondary: false, icon: FontAwesomeIcon.Folder, badgeCount: count, accentOnRight: onRight))
+            if (ModCardWidget.DrawCategoryTab($"c_{cat.Id}", cat.Name, active, itemW, isSecondary: false, icon: null, badgeCount: count, accentOnRight: onRight))
             {
                 _activeCustomCategoryId = cat.Id;
                 _activeSubCategory = "全部";
@@ -545,7 +523,6 @@ public sealed class MinimalWardrobeWindow : Window
         float itemW = Math.Max(Theme.Scale(52f), ImGui.GetContentRegionAvail().X);
         bool onRight = _v3.State.SidebarOnRight;
 
-        ImGui.TextColored(Theme.ColDim, "细分款式");
         var list = new List<string> { "全部" };
         if (BuiltInSubCategories.TryGetValue(_activePrimary, out var builtIns))
             list.AddRange(builtIns.Select(b => b.Name));
