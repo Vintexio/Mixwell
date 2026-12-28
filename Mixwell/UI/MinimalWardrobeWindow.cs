@@ -357,7 +357,7 @@ public sealed class MinimalWardrobeWindow : Window
 
         float btnY = Theme.Snap(centerY - Theme.Scale(14f));
         ImGui.SetCursorScreenPos(new Vector2(rightStartX, btnY));
-        if (ModCardWidget.DrawHeaderPillButton("import", FontAwesomeIcon.Plus, "收录", accentCyan: newModCount > 0, showNotifyDot: newModCount > 0))
+        if (ModCardWidget.DrawHeaderPillButton("import", FontAwesomeIcon.Plus, "收录", accentCyan: true, showNotifyDot: newModCount > 0))
             _openImportModal = true;
         if (ImGui.IsItemHovered())
         {
@@ -367,25 +367,25 @@ public sealed class MinimalWardrobeWindow : Window
         }
 
         ImGui.SameLine(0, btnGap);
-        if (ModCardWidget.DrawHeaderPillButton("presets", FontAwesomeIcon.Bookmark, "我的搭配"))
+        if (ModCardWidget.DrawHeaderPillButton("presets", FontAwesomeIcon.Bookmark, "我的搭配", ghost: true))
             _openPresetsModal = true;
 
         ImGui.SameLine(0, btnGap);
-        if (ModCardWidget.DrawHeaderPillButton("settings", FontAwesomeIcon.Cog, "设置"))
+        if (ModCardWidget.DrawHeaderPillButton("settings", FontAwesomeIcon.Cog, "设置", ghost: true))
             _openSettingsModal = true;
 
         ImGui.SameLine(0, btnGap);
-        if (ModCardWidget.DrawHeaderPillButton("close", FontAwesomeIcon.Times, string.Empty))
+        if (ModCardWidget.DrawHeaderPillButton("close", FontAwesomeIcon.Times, string.Empty, ghost: true))
             IsOpen = false;
     }
 
     private void DrawSearchAndControlsRow(float contentW)
     {
-        float gap = Theme.Scale(Theme.Space8);
-        float favW = Theme.Scale(74f);
-        float sortW = Theme.Scale(108f);
-        float batchW = Theme.Scale(72f);
-        float densityW = Theme.Scale(68f);
+        float gap = Theme.Scale(6f);
+        float favW = Theme.Scale(68f);
+        float sortW = Theme.Scale(106f);
+        float batchW = Theme.Scale(82f);
+        float densityW = Theme.Scale(78f);
         float rightW = favW + sortW + batchW + densityW + gap * 4f;
         float searchW = Math.Max(Theme.Scale(180f), contentW - rightW);
 
@@ -393,16 +393,8 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.InputTextWithHint("##SearchMod", "搜索衣服、作者或标签...", ref _search, 128);
 
         ImGui.SameLine(0, gap);
-        bool wasFavoritesOnly = _favoritesOnly;
-        if (wasFavoritesOnly)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
-            ImGui.PushStyleColor(ImGuiCol.Border, Theme.ColGold);
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColGold);
-        }
-        if (ImGui.Button(wasFavoritesOnly ? "★ 收藏" : "☆ 收藏", new Vector2(favW, 0)))
+        if (ModCardWidget.DrawHeaderPillButton("fav", FontAwesomeIcon.Star, "收藏", active: _favoritesOnly, ghost: true))
             _favoritesOnly = !_favoritesOnly;
-        if (wasFavoritesOnly) ImGui.PopStyleColor(3);
 
         ImGui.SameLine(0, gap);
         ImGui.SetNextItemWidth(sortW);
@@ -410,23 +402,15 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.Combo("##SortCombo", ref _sortMode, sortNames, sortNames.Length);
 
         ImGui.SameLine(0, gap);
-        bool wasBatchMode = _batchMode;
-        if (wasBatchMode)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
-            ImGui.PushStyleColor(ImGuiCol.Border, Theme.ColCyan);
-            ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColCyan);
-        }
-        if (ImGui.Button(wasBatchMode ? "退出多选" : "多选整理", new Vector2(batchW, 0)))
+        if (ModCardWidget.DrawHeaderPillButton("batch", FontAwesomeIcon.CheckSquare, _batchMode ? "退出多选" : "多选", active: _batchMode, ghost: true))
         {
             _batchMode = !_batchMode;
             if (!_batchMode) _batchSelected.Clear();
         }
-        if (wasBatchMode) ImGui.PopStyleColor(3);
 
         ImGui.SameLine(0, gap);
-        string densityLabel = _gridColumns switch { 2 => "大图 2列", 4 => "紧凑 4列", _ => "标准 3列" };
-        if (ImGui.Button(densityLabel, new Vector2(densityW, 0)))
+        string densityLabel = _gridColumns switch { 2 => "大图", 4 => "紧凑", _ => "标准" };
+        if (ModCardWidget.DrawHeaderPillButton("density", FontAwesomeIcon.Th, densityLabel, ghost: true))
             _gridColumns = _gridColumns switch { 2 => 3, 3 => 4, _ => 2 };
         if (ImGui.IsItemHovered())
         {
@@ -439,24 +423,43 @@ public sealed class MinimalWardrobeWindow : Window
     private void DrawMainArea(IReadOnlyList<ModEntry> allEntries, float contentW, float height)
     {
         bool showSubCol = _activeCustomCategoryId == null && BuiltInSubCategories.ContainsKey(_activePrimary);
-        float primaryW = Theme.Scale(136f);
-        float subW = showSubCol ? Theme.Scale(104f) : 0f;
-        float gap = Theme.Scale(Theme.Space8);
+        float primaryW = Theme.Scale(134f);
+        float subW = showSubCol ? Theme.Scale(102f) : 0f;
+        float gap = Theme.Scale(6f);
         float spacing = showSubCol ? gap * 2f : gap;
         float gridW = Math.Max(Theme.Scale(320f), contentW - primaryW - subW - spacing);
+        var dl = ImGui.GetWindowDrawList();
+        uint divCol = Theme.HexToU32(Theme.HexBorderSubtle, 0xCC);
+        float topY = ImGui.GetCursorScreenPos().Y;
 
         if (_v3.State.SidebarOnRight)
         {
             DrawCardGridPane(allEntries, gridW, height);
-            if (showSubCol) { ImGui.SameLine(0, gap); DrawSubCategoryPane(subW, height); }
+            if (showSubCol)
+            {
+                ImGui.SameLine(0, gap);
+                float divX = Theme.Snap(ImGui.GetCursorScreenPos().X - gap * 0.5f);
+                dl.AddLine(new Vector2(divX, topY), new Vector2(divX, topY + height), divCol, 1f);
+                DrawSubCategoryPane(subW, height);
+            }
             ImGui.SameLine(0, gap);
+            float divX2 = Theme.Snap(ImGui.GetCursorScreenPos().X - gap * 0.5f);
+            dl.AddLine(new Vector2(divX2, topY), new Vector2(divX2, topY + height), divCol, 1f);
             DrawPrimarySidebarPane(allEntries, primaryW, height);
         }
         else
         {
             DrawPrimarySidebarPane(allEntries, primaryW, height);
-            if (showSubCol) { ImGui.SameLine(0, gap); DrawSubCategoryPane(subW, height); }
+            if (showSubCol)
+            {
+                ImGui.SameLine(0, gap);
+                float divX = Theme.Snap(ImGui.GetCursorScreenPos().X - gap * 0.5f);
+                dl.AddLine(new Vector2(divX, topY), new Vector2(divX, topY + height), divCol, 1f);
+                DrawSubCategoryPane(subW, height);
+            }
             ImGui.SameLine(0, gap);
+            float divX2 = Theme.Snap(ImGui.GetCursorScreenPos().X - gap * 0.5f);
+            dl.AddLine(new Vector2(divX2, topY), new Vector2(divX2, topY + height), divCol, 1f);
             DrawCardGridPane(allEntries, gridW, height);
         }
     }
@@ -465,8 +468,8 @@ public sealed class MinimalWardrobeWindow : Window
     {
         ImGui.PushStyleColor(ImGuiCol.ChildBg, Theme.ColSidebarBg);
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Scale(4f, 4f));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Scale(8f, 8f));
-        ImGui.BeginChild("##PrimarySidebar", new Vector2(width, height), true);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Scale(6f, 6f));
+        ImGui.BeginChild("##PrimarySidebar", new Vector2(width, height), false);
 
         var included = _v3.State.WardrobeIncludedDirs;
         var hidden = _v3.State.HiddenModDirs;
@@ -534,10 +537,10 @@ public sealed class MinimalWardrobeWindow : Window
 
     private void DrawSubCategoryPane(float width, float height)
     {
-        ImGui.PushStyleColor(ImGuiCol.ChildBg, Theme.ColSidebarBg);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, Theme.ColSubSidebarBg);
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, Theme.Scale(4f, 4f));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Scale(8f, 8f));
-        ImGui.BeginChild("##SubSidebar", new Vector2(width, height), true);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Scale(6f, 6f));
+        ImGui.BeginChild("##SubSidebar", new Vector2(width, height), false);
 
         float itemW = Math.Max(Theme.Scale(52f), ImGui.GetContentRegionAvail().X);
         bool onRight = _v3.State.SidebarOnRight;
@@ -603,8 +606,10 @@ public sealed class MinimalWardrobeWindow : Window
         bool isHeadOrHair = _activeCustomCategoryId == null && (_activePrimary == "head" || _activePrimary == "hair");
         if (isHeadOrHair)
         {
-            var raceLabel = string.IsNullOrWhiteSpace(currentRace) ? "当前种族" : RaceCatalog.GetRaceDisplayName(currentRace);
-            ImGui.Checkbox($"仅看当前种族可用（{raceLabel}）", ref _raceCompatibleOnly);
+            var raceLabel = string.IsNullOrWhiteSpace(currentRace)
+                ? "仅看当前种族可用"
+                : $"仅看当前种族可用（{RaceCatalog.GetRaceDisplayName(currentRace)}）";
+            ImGui.Checkbox(raceLabel, ref _raceCompatibleOnly);
             ImGui.Spacing();
         }
 
@@ -622,8 +627,7 @@ public sealed class MinimalWardrobeWindow : Window
         int cols = Math.Clamp(_gridColumns, 2, 4);
         float gap = Theme.Scale(Theme.CardGap);
         float cardW = Theme.Snap(Math.Max(Theme.Scale(120f), (ImGui.GetContentRegionAvail().X - gap * (cols - 1) - Theme.Scale(8f)) / cols));
-        float imgH = Theme.Snap(cardW * Theme.CardAspectRatio);
-        float cardH = Theme.Snap(imgH + Theme.Scale(Theme.CardTitleBarHeight));
+        float cardH = Theme.Snap(cardW * Theme.CardAspectRatio);
 
         int rows = (cards.Count + cols - 1) / cols;
         var clipper = new ImGuiListClipper();
@@ -637,7 +641,7 @@ public sealed class MinimalWardrobeWindow : Window
                     int idx = r * cols + c;
                     if (idx >= cards.Count) break;
                     if (c > 0) ImGui.SameLine(0, gap);
-                    DrawModCardItem(cards[idx], scope, currentRace, isHeadOrHair, cardW, imgH, cardH);
+                    DrawModCardItem(cards[idx], scope, currentRace, isHeadOrHair, cardW, cardH);
                 }
             }
         }
@@ -647,7 +651,7 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.EndChild();
     }
 
-    private void DrawModCardItem(ModEntry mod, WardrobeApplyScope scope, string? currentRace, bool isHeadOrHair, float cardW, float imgH, float cardH)
+    private void DrawModCardItem(ModEntry mod, WardrobeApplyScope scope, string? currentRace, bool isHeadOrHair, float cardW, float cardH)
     {
         bool isWorn = _wardrobe.ActiveTemporaryMods.Values.Contains(mod.DirectoryName, StringComparer.OrdinalIgnoreCase);
         bool isPicked = _batchSelected.Contains(mod.DirectoryName);
@@ -675,7 +679,7 @@ public sealed class MinimalWardrobeWindow : Window
             HasOptions = hasOptions,
             IsOptionsOpen = string.Equals(_optionsModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase),
             IsRaceIncompatible = raceIncompatible,
-        }, cardW, imgH, cardH);
+        }, cardW, cardH);
 
         if (interaction.GearClicked)
         {
