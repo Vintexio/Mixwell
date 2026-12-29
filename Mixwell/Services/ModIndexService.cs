@@ -141,11 +141,23 @@ public sealed class ModIndexService : IDisposable
         return true;
     }
 
-    public static int ScorePreviewSourcePath(string fullPath, string modDirPath)
+    public static int ScorePreviewSourcePath(string? fullPath, string? modDirPath)
     {
+        if (string.IsNullOrWhiteSpace(fullPath) || string.IsNullOrWhiteSpace(modDirPath)) return int.MinValue;
+        try
+        {
+            if (!Directory.Exists(modDirPath)) return int.MinValue;
+        }
+        catch { return int.MinValue; }
         if (!IsLikelyPreviewSourcePath(fullPath, modDirPath)) return int.MinValue;
-        var root = Path.GetFullPath(modDirPath);
-        var full = Path.GetFullPath(fullPath);
+        string root;
+        string full;
+        try
+        {
+            root = Path.GetFullPath(modDirPath);
+            full = Path.GetFullPath(fullPath);
+        }
+        catch { return int.MinValue; }
         var relative = Path.GetRelativePath(root, full);
         var depth = Math.Max(0, relative.Count(c => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar));
         var dir = Path.GetDirectoryName(relative) ?? string.Empty;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Dalamud.Game.ClientState.Objects.Types;
@@ -241,12 +242,14 @@ public sealed partial class WardrobeSlotService : IDisposable
         if (piece == null || string.IsNullOrWhiteSpace(piece.ModDir)) return false;
         var slot = Enum.TryParse<EquipSlot>(piece.SlotKey, true, out var parsed) ? parsed : (EquipSlot?)null; if (!slot.HasValue) return false;
         var mod = _indexService.FindByDir(piece.ModDir); if (mod == null) return false;
+        if (!string.IsNullOrWhiteSpace(mod.FullPath) && !Directory.Exists(mod.FullPath)) return false;
         var before = CaptureTryOnSnapshot(); var scope = SlotToScope(slot.Value); if (!scope.HasValue) return false;
         if (!_modSource.IsAvailable || !_appearance.IsAvailable) return false;
         EnsureSessionBaseline(out _);
         var settings = piece.OptionSnapshot.Count > 0 ? CloneSettings(piece.OptionSnapshot) : new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        if (!TryMountIsolatedSlot(slot.Value, piece.ModDir, settings))
-            _modSource.TrySetTemporaryModOnPlayer(piece.ModDir, true, ComputeTemporaryPriority(mod), settings);
+        bool isolated = TryMountIsolatedSlot(slot.Value, piece.ModDir, settings);
+        bool temporaryEnabled = isolated || _modSource.TrySetTemporaryModOnPlayer(piece.ModDir, true, ComputeTemporaryPriority(mod), settings);
+        if (!temporaryEnabled) return false;
         var targetItem = mod.VanillaItems.FirstOrDefault(item => item != null && item.ItemId != 0 && MatchesExactEquipSlot(slot.Value, item.EquipSlotCategory))
                          ?? mod.VanillaItems.FirstOrDefault(item => item != null && item.ItemId != 0 && IsEquipmentSlotAllowed(scope.Value, item.EquipSlotCategory));
         if (targetItem != null && _appearance.EquipItemOnPlayer(targetItem.ItemId, targetItem.EquipSlotCategory))
@@ -257,6 +260,8 @@ public sealed partial class WardrobeSlotService : IDisposable
             RecordTryOnHistory(before);
             return true;
         }
+        if (isolated) RemoveIsolatedSlot(slot.Value);
+        else _modSource.TryRemoveTemporaryModOnPlayer(piece.ModDir);
         return false;
     }
 

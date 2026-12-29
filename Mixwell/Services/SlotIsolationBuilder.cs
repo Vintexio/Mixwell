@@ -81,7 +81,13 @@ public sealed class SlotIsolationBuilder
         var grpType = grp.Value<string>("Type") ?? "Single";
         List<string>? selected = null;
         if (optionSnapshot != null && !string.IsNullOrWhiteSpace(grpName))
-            optionSnapshot.TryGetValue(grpName, out selected);
+        {
+            if (!optionSnapshot.TryGetValue(grpName, out selected))
+            {
+                var match = optionSnapshot.FirstOrDefault(x => string.Equals(x.Key, grpName, StringComparison.OrdinalIgnoreCase));
+                selected = match.Key == null ? null : match.Value;
+            }
+        }
 
         if (selected != null && selected.Count > 0)
         {

@@ -103,4 +103,24 @@ public sealed class SlotIsolationBuilderTests
         Assert.Equal("Feet", copy.IsolatedSlotMounts![0].SlotKey);
         Assert.Equal("Red", copy.IsolatedSlotMounts[0].OptionSnapshot["Color"][0]);
     }
+
+    [Fact]
+    public void ResolveMatchesOptionGroupNamesCaseInsensitivelyAndIgnoresMalformedJson()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mixwell-slot-edge-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "head.mdl"), "head");
+            File.WriteAllText(Path.Combine(dir, "meta.json"), "{ malformed");
+            File.WriteAllText(Path.Combine(dir, "group_1.json"), JsonConvert.SerializeObject(new
+            {
+                Name = "Body", Type = "Single", DefaultSettings = 0,
+                Options = new[] { new { Name = "Blue", Files = new Dictionary<string, string> { ["chara/equipment/e0001/model/c0101e0001_met.mdl"] = "head.mdl" } } }
+            }));
+            var resolved = new SlotIsolationBuilder().Resolve(dir, new Dictionary<string, List<string>> { ["body"] = new() { "blue" } });
+            Assert.Contains(resolved.Keys, x => x.EndsWith("_met.mdl", StringComparison.OrdinalIgnoreCase));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
 }

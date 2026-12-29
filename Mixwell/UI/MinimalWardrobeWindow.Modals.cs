@@ -49,7 +49,12 @@ public sealed partial class MinimalWardrobeWindow
                 bool activeTab = _drawerSlot == slot;
                 if (activeTab) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColGold);
                 if (activeTab) ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColDarkText);
-                if (ImGui.SmallButton($"{label}##drawer_tab_{slot}")) { _drawerSlot = slot; _drawerVariantsOpen = false; }
+                if (ImGui.SmallButton($"{label}##drawer_tab_{slot}"))
+                {
+                    _drawerSlot = slot;
+                    _drawerVariantsOpen = false;
+                    _drawerSearch = string.Empty;
+                }
                 if (activeTab) ImGui.PopStyleColor(2);
                 ImGui.SameLine(0, Theme.Scale(3f));
             }

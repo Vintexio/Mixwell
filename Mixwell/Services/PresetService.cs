@@ -740,6 +740,12 @@ public sealed class PresetService : IDisposable
             return false;
         }
 
+        // 整套预设接管玩家外观时，先移除散件隔离层，再恢复该预设保存的隔离槽位。
+        _wardrobe?.ClearIsolatedSlots();
+        _wardrobe?.ClearAllSlotLocks();
+        if (preset.IsolatedSlotMounts is { Count: > 0 })
+            _wardrobe?.RestoreIsolatedSlots(preset.IsolatedSlotMounts);
+
         // Glamourer 导入的预设（含旧版已导入但未标记 IsGlamourerImport 的空 CollectionName 设计）
         // 绝不作为完整 Penumbra 快照去关闭用户其他 Mod，而是按当前设计中勾选 Apply 的部位动态反查匹配并增量提权启用。
         bool isGlamourerImport = preset.IsGlamourerImport

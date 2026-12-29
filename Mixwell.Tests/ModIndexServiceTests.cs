@@ -98,6 +98,21 @@ public sealed class ModIndexServiceTests
     {
         Assert.Equal(expected, ModIndexService.IsLikelyPreviewSourcePath(path, modDir));
     }
+
+    [Fact]
+    public void PreviewSourcePath_DoesNotRejectPhotoWordsContainingBlacklistTokens()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mixwell-preview-edge-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            Assert.True(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "photos_01.png"), root));
+            Assert.True(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "luv_preview.png"), root));
+            Assert.Equal(int.MinValue, ModIndexService.ScorePreviewSourcePath(null, root));
+            Assert.Equal(int.MinValue, ModIndexService.ScorePreviewSourcePath(Path.Combine(root, "preview.png"), Path.Combine(root, "missing")));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
     [Fact]
     public void ParseSingleModTopLevelOnly_PreservesAllCoreModelAndMaterialPaths()
     {

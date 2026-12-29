@@ -744,6 +744,25 @@ public sealed partial class MinimalWardrobeWindow : Window
         dl.AddRect(min, max, Theme.HexToU32(Theme.HexGold, 0x38), Theme.Scale(Theme.Rounding), ImDrawFlags.RoundCornersAll, 1f);
         ImGui.SetCursorScreenPos(new Vector2(min.X + Theme.Scale(10f), min.Y + Theme.Scale(5f)));
         DrawSlotPills();
+        if (!_wardrobe.HasTemporaryOutfit && (_wardrobe.CanUndoTryOn || _wardrobe.CanRedoTryOn))
+        {
+            ImGui.SameLine(0, Theme.Scale(6f));
+            bool canUndo = _wardrobe.CanUndoTryOn;
+            ImGui.BeginDisabled(!canUndo);
+            if (ImGui.SmallButton("←##compact_undo"))
+            {
+                if (_wardrobe.UndoTryOnStep()) ShowToast("已撤销上一步试穿", false, 2);
+            }
+            ImGui.EndDisabled();
+            ImGui.SameLine(0, Theme.Scale(3f));
+            bool canRedo = _wardrobe.CanRedoTryOn;
+            ImGui.BeginDisabled(!canRedo);
+            if (ImGui.SmallButton("→##compact_redo"))
+            {
+                if (_wardrobe.RedoTryOnStep()) ShowToast("已重做试穿", false, 2);
+            }
+            ImGui.EndDisabled();
+        }
     }
 
     private void DrawSlotPills()
