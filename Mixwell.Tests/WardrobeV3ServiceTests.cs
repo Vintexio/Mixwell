@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using Xunit;
 using ModAtlas.Services;
@@ -137,6 +138,28 @@ public sealed class WardrobeV3ServiceTests
             Assert.Equal(new[] { "c", "a", "b" }, service.State.CustomSortOrder);
             Assert.True(service.Undo());
             Assert.Empty(service.State.CustomSortOrder);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void FavoriteSlotPieces_CrudDeduplicatesAndPersists()
+    {
+        var service = New(out var directory);
+        try
+        {
+            var options = new Dictionary<string, System.Collections.Generic.List<string>> { ["Color"] = new() { "Red" } };
+            var first = service.AddOrUpdateFavoritePiece("Body", "mods/dress", "Dress", options);
+            var same = service.AddOrUpdateFavoritePiece("Body", "mods/dress", "Dress", options);
+            Assert.Equal(first.Id, same.Id);
+            Assert.Single(service.GetFavoritePiecesForSlot("body"));
+            Assert.True(service.ToggleFavoritePiecePinned(first.Id));
+            Assert.True(service.UpdateFavoritePieceCover(first.Id, "cover.png"));
+            var loaded = new WardrobeV3Service(directory);
+            Assert.True(loaded.State.FavoriteSlotPieces[0].Pinned);
+            Assert.Equal("cover.png", loaded.State.FavoriteSlotPieces[0].CoverImagePath);
+            Assert.True(loaded.RemoveFavoritePiece(first.Id));
+            Assert.Empty(loaded.State.FavoriteSlotPieces);
         }
         finally { Directory.Delete(directory, true); }
     }

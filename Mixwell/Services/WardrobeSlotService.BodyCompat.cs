@@ -22,8 +22,11 @@ public sealed partial class WardrobeSlotService
         if (string.IsNullOrWhiteSpace(family)) return UnknownBodyFamily;
         var trimmed = family.Trim();
         if (trimmed.Equals("Universal", StringComparison.OrdinalIgnoreCase)) return UniversalBodyFamily;
-        if (trimmed.Equals("Bibo", StringComparison.OrdinalIgnoreCase)) return "Bibo";
-        if (trimmed.Equals("TRE", StringComparison.OrdinalIgnoreCase)) return "TRE";
+        if (trimmed.Equals("Bibo", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("Bibo+", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Rue", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("YAB", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Eve", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("Lithe", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Neobelly", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("Urs", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("TRE", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("Lavabod", StringComparison.OrdinalIgnoreCase)) return "Bibo";
         if (trimmed.Equals("Gen3", StringComparison.OrdinalIgnoreCase)) return "Gen3";
         if (trimmed.Equals("TBSE", StringComparison.OrdinalIgnoreCase)) return "TBSE";
         return UnknownBodyFamily;
@@ -73,6 +76,20 @@ public sealed partial class WardrobeSlotService
             }
         }
         return false;
+    }
+
+    public static string? GetCrossBodyFamilyWarning(ModEntry? candidate, ModEntry? lockedBodyMod, ModEntry? lockedLegsMod, WardrobeApplyScope targetScope)
+    {
+        if (targetScope is not (WardrobeApplyScope.Body or WardrobeApplyScope.Legs or WardrobeApplyScope.OutfitSet)) return null;
+        var locked = lockedBodyMod ?? lockedLegsMod;
+        if (candidate == null || locked == null) return null;
+        var candidateFamily = NormalizeBodyFamily(candidate.BodyFamily);
+        var lockedFamily = NormalizeBodyFamily(locked.BodyFamily);
+        if (candidateFamily is UnknownBodyFamily or UniversalBodyFamily || lockedFamily is UnknownBodyFamily or UniversalBodyFamily) return null;
+        if (IsModCompatibleWithBodyFamilyCore(candidate, lockedFamily)) return null;
+        if (candidateFamily == lockedFamily) return null;
+        var candidateName = candidateFamily == "Bibo" ? "Bibo+" : candidateFamily;
+        return $"提示：此件为 {candidateName} 体系（当前已锁为 {lockedFamily}），腰/肤色可能有接缝";
     }
 
     private bool TryGetEffectiveModState(Guid colId, string dir, out bool enabled, out int priority, out Dictionary<string, List<string>>? settings)

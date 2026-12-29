@@ -83,4 +83,18 @@ public sealed class WardrobeSlotServiceTests
         Assert.True(WardrobeSlotService.IsModCompatibleWithBodyFamilyCore(biboMod, "Unknown"));
         Assert.True(WardrobeSlotService.IsModCompatibleWithBodyFamilyCore(optionDualMod, "Gen3"));
     }
+
+    [Fact]
+    public void CrossBodyFamilyWarningTreatsAllBiboDerivativesAsOneFamily()
+    {
+        var rue = new ModEntry { BodyFamily = "Rue" };
+        var tre = new ModEntry { BodyFamily = "TRE" };
+        var bibo = new ModEntry { BodyFamily = "Bibo+" };
+        var gen3 = new ModEntry { BodyFamily = "Gen3" };
+        Assert.Null(WardrobeSlotService.GetCrossBodyFamilyWarning(rue, tre, null, WardrobeApplyScope.Body));
+        Assert.Null(WardrobeSlotService.GetCrossBodyFamilyWarning(bibo, rue, null, WardrobeApplyScope.Legs));
+        Assert.Null(WardrobeSlotService.GetCrossBodyFamilyWarning(bibo, gen3, null, WardrobeApplyScope.Head));
+        Assert.NotNull(WardrobeSlotService.GetCrossBodyFamilyWarning(bibo, gen3, null, WardrobeApplyScope.Body));
+        Assert.Null(WardrobeSlotService.GetCrossBodyFamilyWarning(new ModEntry { BodyFamily = "Unknown" }, gen3, null, WardrobeApplyScope.Body));
+    }
 }

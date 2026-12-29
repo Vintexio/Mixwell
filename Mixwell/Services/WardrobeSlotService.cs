@@ -80,6 +80,18 @@ public sealed partial class WardrobeSlotService : IDisposable
         public Dictionary<string, List<string>> Settings { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     }
     private readonly List<WardrobeHistoryEntry> _history = new();
+    private readonly HashSet<EquipSlot> _lockedSlots = new();
+    private readonly Dictionary<EquipSlot, string> _lockedSlotActiveMods = new();
+    private sealed class TryOnSnapshot
+    {
+        public Dictionary<WardrobeApplyScope, string> ActiveMods { get; init; } = new();
+        public HashSet<EquipSlot> LockedSlots { get; init; } = new();
+        public Dictionary<EquipSlot, string> LockedActiveMods { get; init; } = new();
+        public string? GlamourerState { get; init; }
+    }
+    private sealed class TryOnHistoryEntry { public TryOnSnapshot Before { get; init; } = new(); public TryOnSnapshot After { get; init; } = new(); }
+    private readonly List<TryOnHistoryEntry> _tryOnUndo = new();
+    private readonly List<TryOnHistoryEntry> _tryOnRedo = new();
     private string? _beforeWardrobeGlamourer;
     private string? _beforeWardrobeCharacterKey;
     private string? _penumbraUnlockedModDir;
@@ -128,6 +140,85 @@ public sealed partial class WardrobeSlotService : IDisposable
     public IReadOnlyDictionary<WardrobeApplyScope, string> ActiveTemporaryMods => _activeTempMods;
     public bool HasTemporaryOutfit => _activeTempMods.Count > 0;
     public bool HasSessionBackup => !string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer) || _beforeWardrobeMods.Count > 0;
+    public IReadOnlyCollection<EquipSlot> LockedSlots => _lockedSlots;
+    public bool IsSlotLocked(EquipSlot slot) => _lockedSlots.Contains(slot);
+    public bool ToggleSlotLock(EquipSlot slot)
+    {
+        CaptureTryOnHistoryBefore();
+        if (!_lockedSlots.Add(slot)) { _lockedSlots.Remove(slot); _lockedSlotActiveMods.Remove(slot); return false; }
+        var active = GetActiveModForSlot(slot); if (!string.IsNullOrWhiteSpace(active?.DirectoryName)) _lockedSlotActiveMods[slot] = active!.DirectoryName;
+        return true;
+    }
+    public void ClearAllSlotLocks() { _lockedSlots.Clear(); _lockedSlotActiveMods.Clear(); }
+    public ModEntry? GetActiveModForSlot(EquipSlot slot)
+    {
+        if (_lockedSlotActiveMods.TryGetValue(slot, out var lockedDir)) return _indexService.FindByDir(lockedDir);
+        if (_lockedSlots.Contains(slot)) return null;
+        var scope = SlotToScope(slot);
+        if (scope.HasValue && _activeTempMods.TryGetValue(scope.Value, out var dir)) return _indexService.FindByDir(dir);
+        if (_activeTempMods.TryGetValue(WardrobeApplyScope.OutfitSet, out var outfit)) return _indexService.FindByDir(outfit);
+        return null;
+    }
+    private static WardrobeApplyScope? SlotToScope(EquipSlot slot) => slot switch { EquipSlot.Head=>WardrobeApplyScope.Head, EquipSlot.Body=>WardrobeApplyScope.Body, EquipSlot.Hands=>WardrobeApplyScope.Hands, EquipSlot.Legs=>WardrobeApplyScope.Legs, EquipSlot.Feet=>WardrobeApplyScope.Feet, EquipSlot.Ears or EquipSlot.Neck or EquipSlot.Wrists or EquipSlot.RFinger or EquipSlot.LFinger=>WardrobeApplyScope.Accessories, _=>null };
+    private static EquipSlot? CategoryToSlot(byte category) => category switch { 3=>EquipSlot.Head, 4=>EquipSlot.Body, 5=>EquipSlot.Hands, 7=>EquipSlot.Legs, 8=>EquipSlot.Feet, 9=>EquipSlot.Ears, 10=>EquipSlot.Neck, 11=>EquipSlot.Wrists, 12=>EquipSlot.RFinger, _=>null };
+    private static bool MatchesExactEquipSlot(EquipSlot slot, byte category) => slot switch
+    {
+        EquipSlot.Head => category == 3,
+        EquipSlot.Body => category == 4,
+        EquipSlot.Hands => category == 5,
+        EquipSlot.Legs => category == 7,
+        EquipSlot.Feet => category == 8,
+        EquipSlot.Ears => category == 9,
+        EquipSlot.Neck => category == 10,
+        EquipSlot.Wrists => category == 11,
+        EquipSlot.RFinger or EquipSlot.LFinger => category == 12,
+        _ => false,
+    };
+    private TryOnSnapshot CaptureTryOnSnapshot() => new() { ActiveMods = new(_activeTempMods), LockedSlots = new(_lockedSlots), LockedActiveMods = new(_lockedSlotActiveMods), GlamourerState = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null };
+    private void CaptureTryOnHistoryBefore() { }
+    private void RecordTryOnHistory(TryOnSnapshot before) { _tryOnUndo.Add(new TryOnHistoryEntry { Before=before, After=CaptureTryOnSnapshot() }); if (_tryOnUndo.Count>MaxHistory) _tryOnUndo.RemoveAt(0); _tryOnRedo.Clear(); }
+    private bool RestoreTryOnSnapshot(TryOnSnapshot snapshot)
+    {
+        foreach (var dir in _activeTempMods.Values.Except(snapshot.ActiveMods.Values, StringComparer.OrdinalIgnoreCase).Distinct(StringComparer.OrdinalIgnoreCase)) _modSource.TryRemoveTemporaryModOnPlayer(dir);
+        foreach (var (scope, dir) in snapshot.ActiveMods) _modSource.TrySetTemporaryModOnPlayer(dir, true, WardrobeSafetyPolicy.ClothingBasePriority, new Dictionary<string,List<string>>());
+        _activeTempMods.Clear(); foreach (var pair in snapshot.ActiveMods) _activeTempMods[pair.Key]=pair.Value;
+        _lockedSlots.Clear(); foreach (var slot in snapshot.LockedSlots) _lockedSlots.Add(slot); _lockedSlotActiveMods.Clear(); foreach (var pair in snapshot.LockedActiveMods) _lockedSlotActiveMods[pair.Key]=pair.Value;
+        if (!string.IsNullOrWhiteSpace(snapshot.GlamourerState) && _appearance.IsAvailable) _appearance.ApplyPlayerStateBase64(snapshot.GlamourerState);
+        SyncActiveSlotConfig(); return true;
+    }
+    public bool CanUndoTryOn => _tryOnUndo.Count>0;
+    public bool CanRedoTryOn => _tryOnRedo.Count>0;
+    public bool UndoTryOnStep() { if (!CanUndoTryOn) return false; var e=_tryOnUndo[^1]; _tryOnUndo.RemoveAt(_tryOnUndo.Count-1); RestoreTryOnSnapshot(e.Before); _tryOnRedo.Add(e); return true; }
+    public bool RedoTryOnStep() { if (!CanRedoTryOn) return false; var e=_tryOnRedo[^1]; _tryOnRedo.RemoveAt(_tryOnRedo.Count-1); RestoreTryOnSnapshot(e.After); _tryOnUndo.Add(e); return true; }
+
+    public bool HideSlotOnPlayer(EquipSlot slot)
+    {
+        var before=CaptureTryOnSnapshot(); if (!_appearance.IsAvailable || !_appearance.TryHideEquipmentSlot(slot)) return false;
+        var scope=SlotToScope(slot); if (scope.HasValue) _activeTempMods.Remove(scope.Value); _lockedSlotActiveMods.Remove(slot); RecordTryOnHistory(before); SyncActiveSlotConfig(); return true;
+    }
+
+    public bool ApplyFavoritePiece(FavoriteSlotPiece piece)
+    {
+        if (piece == null || string.IsNullOrWhiteSpace(piece.ModDir)) return false;
+        var slot = Enum.TryParse<EquipSlot>(piece.SlotKey, true, out var parsed) ? parsed : (EquipSlot?)null; if (!slot.HasValue) return false;
+        var mod = _indexService.FindByDir(piece.ModDir); if (mod == null) return false;
+        var before = CaptureTryOnSnapshot(); var scope = SlotToScope(slot.Value); if (!scope.HasValue) return false;
+        if (!_modSource.IsAvailable || !_appearance.IsAvailable) return false;
+        EnsureSessionBaseline(out _);
+        var settings = piece.OptionSnapshot.Count > 0 ? CloneSettings(piece.OptionSnapshot) : new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        _modSource.TrySetTemporaryModOnPlayer(piece.ModDir, true, ComputeTemporaryPriority(mod), settings);
+        var targetItem = mod.VanillaItems.FirstOrDefault(item => item != null && item.ItemId != 0 && MatchesExactEquipSlot(slot.Value, item.EquipSlotCategory))
+                         ?? mod.VanillaItems.FirstOrDefault(item => item != null && item.ItemId != 0 && IsEquipmentSlotAllowed(scope.Value, item.EquipSlotCategory));
+        if (targetItem != null && _appearance.EquipItemOnPlayer(targetItem.ItemId, targetItem.EquipSlotCategory))
+        {
+            _activeTempMods[scope.Value] = piece.ModDir;
+            if (_lockedSlots.Contains(slot.Value)) _lockedSlotActiveMods[slot.Value] = piece.ModDir;
+            SyncActiveSlotConfig();
+            RecordTryOnHistory(before);
+            return true;
+        }
+        return false;
+    }
 
     public bool TryOnUnlockedFromPenumbra(ModEntry mod, WardrobeApplyScope scope, out string feedback)
     {
@@ -273,8 +364,9 @@ public sealed partial class WardrobeSlotService : IDisposable
     /// <summary>临时挂载散件并只让 Glamourer 处理 scope 允许的部位；冲突只警告不阻断。</summary>
     public bool ApplyModInScope(ModEntry mod, WardrobeApplyScope scope, string? preferredRaceCode, out string feedback, out string? conflictWarning)
     {
+        var tryOnBefore = CaptureTryOnSnapshot();
         _sessionDepth++;
-        try { return ApplyModInScopeCore(mod, scope, preferredRaceCode, out feedback, out conflictWarning, recordHistory: true); }
+        try { var ok = ApplyModInScopeCore(mod, scope, preferredRaceCode, out feedback, out conflictWarning, recordHistory: true); if (ok) RecordTryOnHistory(tryOnBefore); return ok; }
         finally { _sessionDepth--; }
     }
 
@@ -287,6 +379,19 @@ public sealed partial class WardrobeSlotService : IDisposable
         if (_autoCapture.IsRunning || _autoCapture.HideUiForCapture) { feedback = "正在自动拍图，请等这一轮结束后再试穿散件。"; return false; }
 
         if (!EnsureSessionBaseline(out feedback)) return false;
+        var requestedSlot = scope == WardrobeApplyScope.OutfitSet ? (EquipSlot?)null : scope switch
+        {
+            WardrobeApplyScope.Head => EquipSlot.Head, WardrobeApplyScope.Body => EquipSlot.Body,
+            WardrobeApplyScope.Hands => EquipSlot.Hands, WardrobeApplyScope.Legs => EquipSlot.Legs,
+            WardrobeApplyScope.Feet => EquipSlot.Feet, WardrobeApplyScope.Accessories => null,
+            _ => null,
+        };
+        if (requestedSlot.HasValue && _lockedSlots.Contains(requestedSlot.Value))
+        {
+            feedback = $"已跳过锁定的 {requestedSlot.Value} 槽位";
+            conflictWarning = null;
+            return true;
+        }
         var normalizedRace = string.IsNullOrWhiteSpace(preferredRaceCode) ? null : RaceCatalog.NormalizeRaceCode(preferredRaceCode);
         if (string.IsNullOrWhiteSpace(normalizedRace))
         {
@@ -794,6 +899,8 @@ public sealed partial class WardrobeSlotService : IDisposable
             {
                 if (item == null || item.ItemId == 0) continue;
                 if (!IsEquipmentSlotAllowed(scope, item.EquipSlotCategory)) continue;
+                var equipSlot = CategoryToSlot(item.EquipSlotCategory);
+                if (equipSlot.HasValue && _lockedSlots.Contains(equipSlot.Value)) continue;
                 if (!seenItems.Add((item.ItemId, item.EquipSlotCategory))) continue;
                 attemptedEquipment++;
                 if (_appearance.EquipItemOnPlayer(item.ItemId, item.EquipSlotCategory))

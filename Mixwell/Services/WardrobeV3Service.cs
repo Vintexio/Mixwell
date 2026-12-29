@@ -3,7 +3,18 @@ namespace ModAtlas.Services;
 public sealed class WardrobeV3Service {
  public WardrobeV3State State {get;} public const int UndoCapacity=20; readonly string path; readonly Stack<string> undo=new();
  public WardrobeV3Service(string dataDirectory){Directory.CreateDirectory(dataDirectory); path=Path.Combine(dataDirectory,"wardrobe_v3.json"); State=Load();}
- WardrobeV3State Load(){foreach(var candidate in new[]{path,path+".bak",path+".bak2",path+".bak3"}){if(!File.Exists(candidate))continue;try{return JsonConvert.DeserializeObject<WardrobeV3State>(File.ReadAllText(candidate))??new();}catch{}}return new();}
+ WardrobeV3State Load(){foreach(var candidate in new[]{path,path+".bak",path+".bak2",path+".bak3"}){if(!File.Exists(candidate))continue;try{var state=JsonConvert.DeserializeObject<WardrobeV3State>(File.ReadAllText(candidate))??new(); state.FavoriteSlotPieces ??= new(); return state;}catch{}}return new();}
+ static string Snapshot(Dictionary<string,List<string>>? value)=>JsonConvert.SerializeObject((value??new Dictionary<string,List<string>>()).OrderBy(x=>x.Key,StringComparer.OrdinalIgnoreCase).ToDictionary(x=>x.Key,x=>x.Value??new List<string>(),StringComparer.OrdinalIgnoreCase), Formatting.None);
+ public IReadOnlyList<FavoriteSlotPiece> GetFavoritePiecesForSlot(string slotKey)=>State.FavoriteSlotPieces.Where(x=>string.Equals(x.SlotKey,slotKey,StringComparison.OrdinalIgnoreCase)).OrderByDescending(x=>x.Pinned).ThenByDescending(x=>x.CreatedAtUtc).ToList();
+ public FavoriteSlotPiece AddOrUpdateFavoritePiece(string slotKey,string modDir,string displayName,Dictionary<string,List<string>>? optionSnapshot,string? coverImagePath=null)
+ {
+  var normalized=optionSnapshot?.ToDictionary(x=>x.Key,x=>x.Value?.ToList()??new List<string>(),StringComparer.OrdinalIgnoreCase)??new(StringComparer.OrdinalIgnoreCase);
+  var serialized=Snapshot(normalized); FavoriteSlotPiece? result=null;
+  Mutate(s=>{result=s.FavoriteSlotPieces.FirstOrDefault(x=>string.Equals(x.SlotKey,slotKey,StringComparison.OrdinalIgnoreCase)&&string.Equals(x.ModDir,modDir,StringComparison.OrdinalIgnoreCase)&&Snapshot(x.OptionSnapshot)==serialized); if(result==null){result=new FavoriteSlotPiece{SlotKey=slotKey,ModDir=modDir,DisplayName=displayName,OptionSnapshot=normalized,CoverImagePath=coverImagePath,CreatedAtUtc=DateTime.UtcNow};s.FavoriteSlotPieces.Add(result);} else {result.DisplayName=displayName; if(coverImagePath!=null)result.CoverImagePath=coverImagePath; result.OptionSnapshot=normalized;}}); return result!;
+ }
+ public bool RemoveFavoritePiece(string id){var x=State.FavoriteSlotPieces.FirstOrDefault(x=>x.Id==id);if(x==null)return false;Mutate(s=>s.FavoriteSlotPieces.Remove(x));return true;}
+ public bool ToggleFavoritePiecePinned(string id){var x=State.FavoriteSlotPieces.FirstOrDefault(x=>x.Id==id);if(x==null)return false;Mutate(_=>x.Pinned=!x.Pinned);return true;}
+ public bool UpdateFavoritePieceCover(string id,string coverImagePath){var x=State.FavoriteSlotPieces.FirstOrDefault(x=>x.Id==id);if(x==null)return false;Mutate(_=>x.CoverImagePath=coverImagePath);return true;}
  public void Save(){Rotate(); File.WriteAllText(path,JsonConvert.SerializeObject(State,Formatting.Indented));}
  void Rotate(){if(!File.Exists(path))return; if(File.Exists(path+".bak3"))File.Delete(path+".bak3"); if(File.Exists(path+".bak2"))File.Move(path+".bak2",path+".bak3"); if(File.Exists(path+".bak"))File.Move(path+".bak",path+".bak2"); File.Copy(path,path+".bak",true);}
  public void Mutate(Action<WardrobeV3State> action){undo.Push(JsonConvert.SerializeObject(State)); while(undo.Count>UndoCapacity){var a=undo.ToArray().Take(UndoCapacity).Reverse().ToArray();undo.Clear();foreach(var x in a)undo.Push(x);} action(State); Save();}
