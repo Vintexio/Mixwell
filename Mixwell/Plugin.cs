@@ -365,9 +365,8 @@ public sealed class Plugin : IDalamudPlugin
                     {
                         _pendingPenumbraAction = () =>
                         {
-                            _wardrobe.RestorePenumbraUnlockedTryOn(out var fb);
+                            _wardrobe.RestorePenumbraUnlockedTryOn(out _);
                             _penumbraPreviewModDir = null;
-                            if (!string.IsNullOrWhiteSpace(fb)) _chatGui.Print(fb);
                         };
                         _penumbraPreviewModDir = null;
                     }
@@ -401,9 +400,8 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     _pendingPenumbraAction = () =>
                     {
-                        _wardrobe.RestorePenumbraUnlockedTryOn(out var fb);
+                        _wardrobe.RestorePenumbraUnlockedTryOn(out _);
                         _penumbraPreviewModDir = null;
-                        if (!string.IsNullOrWhiteSpace(fb)) _chatGui.Print(fb);
                     };
                     _penumbraPreviewModDir = null;
                 }
