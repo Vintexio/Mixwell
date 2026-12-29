@@ -230,7 +230,12 @@ public sealed class Plugin : IDalamudPlugin
             SaveConfig,
             () => _mainWindow.IsOpen = true,
             _modSource as PenumbraAdapter,
-            penumbraConfigDir);
+            penumbraConfigDir,
+            () =>
+            {
+                try { commandManager.ProcessCommand("/glamourer"); }
+                catch { }
+            });
 
         _windowSystem.AddWindow(_mainWindow);
         _windowSystem.AddWindow(_inboxWindow);
@@ -245,7 +250,10 @@ public sealed class Plugin : IDalamudPlugin
             {
                 _wardrobe.SyncTemporaryModFromCollectionSettings(colId, modDir);
                 _wardrobe.RecordActiveCharacterModChange(colId, modDir);
-                if (_presetService.ActivePresetId != null && !_presetService.IsApplying && !_wardrobe.IsApplying && !_wardrobe.IsPenumbraTryOnActive)
+                var active = _config.Presets?.FirstOrDefault(p => string.Equals(p.Id, _presetService.ActivePresetId, StringComparison.OrdinalIgnoreCase));
+                var activeMod = active?.EnabledMods?.Any(m => string.Equals(m.ModDir, modDir, StringComparison.OrdinalIgnoreCase)) == true;
+                var entry = _indexService.GetAllEntriesSnapshot().FirstOrDefault(m => string.Equals(m.DirectoryName, modDir, StringComparison.OrdinalIgnoreCase));
+                if (_presetService.ActivePresetId != null && (activeMod || entry?.IsBaseBodyMod != true) && !_presetService.IsApplying && !_wardrobe.IsApplying && !_wardrobe.IsPenumbraTryOnActive)
                     _presetService.MarkActivePresetTweaked();
             });
         }

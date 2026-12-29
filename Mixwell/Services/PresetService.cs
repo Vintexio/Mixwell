@@ -43,6 +43,10 @@ public sealed class PresetService : IDisposable
     private string? _pendingRestoreBase64;
     private DateTime _pendingRestoreAtUtc;
     private string? _capturePresetId;
+    private string? _latestActiveTweakBase64;
+    private DateTime _lastTweakCaptureUtc = DateTime.MinValue;
+    private string? _unsavedTweakDraftBase64;
+    private string? _unsavedTweakDraftPresetName;
     private DateTime _captureAfterUtc;
 
     // 切职业自动换装：首次登录只记基线，变更后 600ms 防抖再应用。
@@ -60,6 +64,8 @@ public sealed class PresetService : IDisposable
     public string? ActivePresetId => _activePresetId;
     public bool HasActiveOutfit => _activePresetId != null;
     public bool HasActivePresetTweak { get; private set; }
+    public bool HasUnsavedTweakDraft => !string.IsNullOrWhiteSpace(_unsavedTweakDraftBase64);
+    public string? UnsavedTweakDraftPresetName => _unsavedTweakDraftPresetName;
     public bool HasOriginalBackup => !string.IsNullOrWhiteSpace(_originalGlamourerBase64);
     private int _temporaryOutfitDepth;
 
@@ -576,6 +582,7 @@ public sealed class PresetService : IDisposable
     /// <summary>单击整套卡片的入口：先换上 Penumbra 组合并 Redraw，450ms 后再补穿完整 Glamourer 外观。</summary>
     public bool ApplyPreset(ModPreset preset, out string feedback)
     {
+        PreserveUnsavedTweakDraftIfNeeded();
         _temporaryOutfitDepth++;
         try
         {
@@ -943,7 +950,33 @@ public sealed class PresetService : IDisposable
     public void MarkActivePresetTweaked()
     {
         if (_activePresetId != null && !IsApplying && _pendingApplyBase64 == null && _pendingRestoreBase64 == null)
+        {
             HasActivePresetTweak = true;
+            if ((DateTime.UtcNow - _lastTweakCaptureUtc).TotalMilliseconds >= 300)
+            {
+                var captured = _appearance.CapturePlayerStateBase64();
+                if (!string.IsNullOrWhiteSpace(captured)) { _latestActiveTweakBase64 = captured; _lastTweakCaptureUtc = DateTime.UtcNow; }
+            }
+        }
+    }
+
+    private void PreserveUnsavedTweakDraftIfNeeded()
+    {
+        if (HasActivePresetTweak && !string.IsNullOrWhiteSpace(_latestActiveTweakBase64))
+        {
+            _unsavedTweakDraftBase64 = _latestActiveTweakBase64;
+            _unsavedTweakDraftPresetName = (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(p => string.Equals(p.Id, _activePresetId, StringComparison.OrdinalIgnoreCase))?.Name;
+        }
+    }
+
+    public bool RestoreUnsavedTweakDraft(out string feedback)
+    {
+        if (!HasUnsavedTweakDraft) { feedback = "当前没有未保存的调色草稿。"; return false; }
+        if (!_appearance.ApplyPlayerStateBase64Partial(_unsavedTweakDraftBase64!, false, 0)) { feedback = "未能恢复上次未保存的调色草稿。"; return false; }
+        _latestActiveTweakBase64 = _unsavedTweakDraftBase64;
+        _unsavedTweakDraftBase64 = null; _unsavedTweakDraftPresetName = null;
+        if (_activePresetId != null) HasActivePresetTweak = true;
+        feedback = "已恢复上次未保存的调色，点微调圆点可保存到当前搭配或另存新配色"; return true;
     }
 
     public void OnGlamourerAutomationStateChanged(uint currentJob)
@@ -1004,6 +1037,35 @@ public sealed class PresetService : IDisposable
         return ApplyPreset(preset, out feedback);
     }
 
+    private List<PresetModState> CaptureEnabledOutfitMods()
+    {
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        var col = _indexService.CurrentCollectionId;
+        var result = new List<PresetModState>();
+        if (col == Guid.Empty) return result;
+        foreach (var mod in _indexService.GetSnapshot())
+        {
+            if (!mod.IsEnabled || !IsOutfitMod(mod)) continue;
+            if (_modSource.TryGetModSettings(col, mod.DirectoryName, out var en, out var pr, out var settings) && en)
+                result.Add(new PresetModState { ModDir = mod.DirectoryName, DisplayName = mod.DisplayName, Enabled = en, Priority = pr, Settings = CloneSettings(settings) });
+        }
+        return result;
+    }
+
+    public bool SaveCurrentAsColorVariant(ModPreset basePreset, out string feedback)
+    {
+        if (basePreset == null) { feedback = "找不到这套搭配。"; return false; }
+        var state = _appearance.CapturePlayerStateBase64();
+        if (string.IsNullOrWhiteSpace(state)) { feedback = "没能读取当前外观。"; return false; }
+        if (_indexService.CurrentCollectionId == Guid.Empty) { feedback = "Penumbra 未连接。"; return false; }
+        var name = $"{basePreset.Name} (新配色)"; var n = 2;
+        while ((_config.Presets ?? new List<ModPreset>()).Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))) name = $"{basePreset.Name} (新配色) {n++}";
+        var variant = new ModPreset { Id = Guid.NewGuid().ToString("N"), Name = name, GlamourerStateBase64 = state, IncludeWeapon = basePreset.IncludeWeapon, CoverImagePath = basePreset.CoverImagePath, CollectionName = _indexService.CurrentCollectionName, EnabledMods = CaptureEnabledOutfitMods(), CreatedAtUtc = DateTime.UtcNow };
+        var list = _config.Presets ??= new List<ModPreset>(); var index = list.FindIndex(p => string.Equals(p.Id, basePreset.Id, StringComparison.OrdinalIgnoreCase));
+        list.Insert(index >= 0 ? index + 1 : list.Count, variant); _saveConfig(); _activePresetId = variant.Id; HasActivePresetTweak = false; _latestActiveTweakBase64 = null; _unsavedTweakDraftBase64 = null; _unsavedTweakDraftPresetName = null;
+        feedback = $"已另存为新配色「{variant.Name}」。"; Notify(feedback, false); return true;
+    }
+
     public bool OverwritePresetFromCurrent(ModPreset preset, out string feedback)
     {
         if (preset == null) { feedback = "找不到这套搭配。"; return false; }
@@ -1020,7 +1082,7 @@ public sealed class PresetService : IDisposable
             if (_modSource.TryGetModSettings(col, mod.DirectoryName, out var en, out var pr, out var settings) && en)
                 preset.EnabledMods.Add(new PresetModState { ModDir = mod.DirectoryName, DisplayName = mod.DisplayName, Enabled = en, Priority = pr, Settings = CloneSettings(settings) });
         }
-        _saveConfig(); HasActivePresetTweak = false; feedback = $"已用当前穿搭覆盖「{preset.Name}」。"; Notify(feedback, false); return true;
+        _saveConfig(); HasActivePresetTweak = false; _latestActiveTweakBase64 = null; _unsavedTweakDraftBase64 = null; _unsavedTweakDraftPresetName = null; feedback = $"已用当前穿搭覆盖「{preset.Name}」。"; Notify(feedback, false); return true;
     }
 
     public bool RevertActivePresetTweaks(out string feedback)
@@ -1287,5 +1349,6 @@ public sealed class PresetService : IDisposable
         }
     }
 }
+
 
 

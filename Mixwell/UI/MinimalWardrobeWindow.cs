@@ -93,6 +93,7 @@ public sealed partial class MinimalWardrobeWindow : Window
     private readonly Action _openLegacyWindow;
     private readonly PenumbraAdapter? _penumbra;
     private readonly string _penumbraConfigDir;
+    private readonly Action? _openGlamourerWindow;
 
     private const string DragPayloadModCard = "MIXWELL_MOD_CARD";
 
@@ -177,7 +178,8 @@ public sealed partial class MinimalWardrobeWindow : Window
         Action saveConfig,
         Action openLegacyWindow,
         PenumbraAdapter? penumbra = null,
-        string? penumbraConfigDir = null)
+        string? penumbraConfigDir = null,
+        Action? openGlamourerWindow = null)
         : base("Mixwell##MinimalWardrobeV3", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         _config = config;
@@ -194,6 +196,7 @@ public sealed partial class MinimalWardrobeWindow : Window
         _openLegacyWindow = openLegacyWindow;
         _penumbra = penumbra;
         _penumbraConfigDir = penumbraConfigDir ?? string.Empty;
+        _openGlamourerWindow = openGlamourerWindow;
 
         Size = _v3.State.PortraitMode ? new Vector2(460, 820) : new Vector2(1020, 720);
         SizeCondition = ImGuiCond.FirstUseEver;

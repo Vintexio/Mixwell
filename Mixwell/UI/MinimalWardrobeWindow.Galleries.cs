@@ -238,6 +238,26 @@ public sealed partial class MinimalWardrobeWindow
                         ShowToast(fb);
                     }
                     ImGui.Separator();
+                    if (ImGui.MenuItem("去 Glamourer 调色"))
+                    {
+                        if (!_presetService.IsWearingPreset(preset.Id)) _presetService.ApplyPreset(preset, out _);
+                        try { _openGlamourerWindow?.Invoke(); } catch { }
+                    }
+                    if (preset.EnabledMods?.Count > 0 && ImGui.BeginMenu("在 Penumbra 定位衣服 Mod"))
+                    {
+                        foreach (var m in preset.EnabledMods)
+                        {
+                            if (m == null || string.IsNullOrWhiteSpace(m.ModDir)) continue;
+                            if (ImGui.MenuItem(string.IsNullOrWhiteSpace(m.DisplayName) ? m.ModDir : m.DisplayName))
+                                _penumbra?.TryOpenModInPenumbra(m.ModDir, m.DisplayName ?? string.Empty);
+                        }
+                        ImGui.EndMenu();
+                    }
+                    if (_presetService.HasUnsavedTweakDraft && ImGui.MenuItem("恢复上次未保存调色"))
+                    {
+                        _presetService.RestoreUnsavedTweakDraft(out var fb); ShowToast(fb);
+                    }
+                    ImGui.Separator();
                     if (ImGui.MenuItem("删除搭配"))
                     {
                         _config.Presets?.RemoveAll(p => p.Id == preset.Id);
@@ -647,11 +667,21 @@ public sealed partial class MinimalWardrobeWindow
                     ShowToast(fb);
                     ImGui.CloseCurrentPopup();
                 }
+                if (ImGui.Button("另存为新配色", Theme.Scale(170f, 0f)))
+                {
+                    _presetService.SaveCurrentAsColorVariant(target, out var fb);
+                    ShowToast(fb);
+                    ImGui.CloseCurrentPopup();
+                }
                 if (ImGui.Button("丢弃改动并还原原版", Theme.Scale(170f, 0f)))
                 {
                     _presetService.RevertActivePresetTweaks(out var fb);
                     ShowToast(fb);
                     ImGui.CloseCurrentPopup();
+                }
+                if (ImGui.SmallButton("去 Glamourer 调色"))
+                {
+                    try { _openGlamourerWindow?.Invoke(); } catch { }
                 }
             }
             ImGui.EndPopup();

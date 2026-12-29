@@ -400,52 +400,42 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
     /// 应用 Glamourer 外观快照。includeWeapon=false 时保留当前手里武器；若快照是 Glamourer 设计，
     /// 还会按各部位 Apply 开关过滤，只应用设计里真正勾选的部位（如仅发型），保留身上原有穿搭。
     /// </summary>
+    private static readonly HashSet<string> EquipmentMaterialSlots = new(StringComparer.OrdinalIgnoreCase) { "Head", "Body", "Hands", "Legs", "Feet", "Ears", "Neck", "Wrists", "RFinger", "LFinger", "MainHand", "OffHand" };
+    private static bool IsNonEquipmentMaterialKey(string key) => key.Contains("Customize", StringComparison.OrdinalIgnoreCase) || key.Contains("Skin", StringComparison.OrdinalIgnoreCase) || key.Contains("Face", StringComparison.OrdinalIgnoreCase) || key.Contains("Hair", StringComparison.OrdinalIgnoreCase) || key.Contains("Tail", StringComparison.OrdinalIgnoreCase) || key.Contains("Ear", StringComparison.OrdinalIgnoreCase);
+    private static bool IsEquipmentMaterialKey(string key, bool includeWeapon)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        if (EquipmentMaterialSlots.Contains(key)) return includeWeapon || (!key.Equals("MainHand", StringComparison.OrdinalIgnoreCase) && !key.Equals("OffHand", StringComparison.OrdinalIgnoreCase));
+        if (IsNonEquipmentMaterialKey(key)) return false;
+        if (key.Contains("MainHand", StringComparison.OrdinalIgnoreCase) || key.Contains("OffHand", StringComparison.OrdinalIgnoreCase)) return includeWeapon;
+        return key.All(ch => char.IsDigit(ch) || ch is '|' or ':' or '_' or '-' or '.');
+    }
+    private static string? MaterialEntrySlot(JToken token)
+    {
+        if (token is not JObject obj) return null;
+        foreach (var name in new[] { "Slot", "SlotName", "Name", "Key", "Id", "Identifier" }) { var v = obj.Properties().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value; if (v is JValue j && (j.Type == JTokenType.String || j.Type == JTokenType.Integer)) return j.ToString(); }
+        return null;
+    }
+    public static void SyncEquipmentMaterials(JObject incoming, JObject? currentState, bool includeWeapon)
+    {
+        var im = FindProp(incoming, "Materials")?.Value; var cm = FindProp(currentState, "Materials")?.Value;
+        if (im is JObject io) { var r = cm is JObject co ? (JObject)co.DeepClone() : new JObject(); foreach (var p in io.Properties()) if (IsEquipmentMaterialKey(p.Name, includeWeapon)) r[p.Name] = p.Value.DeepClone(); foreach (var p in r.Properties().ToList()) if (IsEquipmentMaterialKey(p.Name, includeWeapon) && !io.Properties().Any(x => x.Name.Equals(p.Name, StringComparison.OrdinalIgnoreCase))) p.Remove(); incoming["Materials"] = r; return; }
+        if (im is JArray ia) { var r = new JArray(); if (cm is JArray ca) foreach (var x in ca) if (!IsEquipmentMaterialKey(MaterialEntrySlot(x) ?? string.Empty, includeWeapon)) r.Add(x.DeepClone()); foreach (var x in ia) if (IsEquipmentMaterialKey(MaterialEntrySlot(x) ?? string.Empty, includeWeapon)) r.Add(x.DeepClone()); incoming["Materials"] = r; return; }
+        incoming["Materials"] = cm switch { JObject co => new JObject(co.Properties().Where(p => !IsEquipmentMaterialKey(p.Name, includeWeapon)).Select(p => new JProperty(p.Name, p.Value.DeepClone()))), JArray ca => new JArray(ca.Where(x => !IsEquipmentMaterialKey(MaterialEntrySlot(x) ?? string.Empty, includeWeapon)).Select(x => x.DeepClone())), _ => new JObject() };
+    }
     public bool ApplyPlayerStateBase64Partial(string stateBase64, bool includeWeapon, int objectIndex = 0)
     {
-        if (includeWeapon && !IsGlamourerDesignBase64(stateBase64))
-            return ApplyPlayerStateBase64(stateBase64, objectIndex);
-
         try
         {
-            if (!TryDecodeStateBase64(stateBase64, out var incoming) || incoming == null)
-            {
-                _log.Debug("[Mixwell] StateBase64 解码失败，回退完整 ApplyState。");
-                return _applyState.Invoke(stateBase64, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization) == GlamourerApiEc.Success;
-            }
-
-            JObject? currentState = null;
-            try
-            {
-                var (curEc, curState) = _getState.Invoke(objectIndex, LockKey);
-                if (curEc == GlamourerApiEc.Success) currentState = curState;
-            }
-            catch (Exception ex)
-            {
-                _log.Debug($"[Mixwell] 读取目标当前状态失败，将剔除未启用槽位：{ex.Message}");
-            }
-
-            FilterGlamourerDesignFields(incoming, currentState, includeWeapon);
-
-            var ec = _applyState.Invoke(incoming, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization);
-            if (ec != GlamourerApiEc.Success)
-                _log.Warning($"[Mixwell] Glamourer 局部应用（includeWeapon={includeWeapon}）返回 {ec}");
-            return ec == GlamourerApiEc.Success;
+            if (!TryDecodeStateBase64(stateBase64, out var incoming) || incoming == null) return _applyState.Invoke(stateBase64, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization) == GlamourerApiEc.Success;
+            JObject? currentState = null; try { var (curEc, curState) = _getState.Invoke(objectIndex, LockKey); if (curEc == GlamourerApiEc.Success) currentState = curState; } catch { }
+            var customize = FindProp(currentState, "Customize")?.Value; if (customize != null) incoming["Customize"] = customize.DeepClone();
+            FilterGlamourerDesignFields(incoming, currentState, includeWeapon); if (customize != null) incoming["Customize"] = customize.DeepClone(); SyncEquipmentMaterials(incoming, currentState, includeWeapon);
+            // Customize 已锁定为当前值，使用完整标志确保 Equipment 与 Materials 应用且不改脸型体型。
+            return _applyState.Invoke(incoming, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization) == GlamourerApiEc.Success;
         }
-        catch (Exception ex)
-        {
-            _log.Warning($"[Mixwell] Glamourer 局部应用异常，回退完整 ApplyState：{ex.Message}");
-            try
-            {
-                return _applyState.Invoke(stateBase64, objectIndex, LockKey, ApplyFlag.Equipment | ApplyFlag.Customization) == GlamourerApiEc.Success;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-    }
-
-    /// <summary>
+        catch { return false; }
+    }    /// <summary>
     /// 严格白名单局部应用：从目标当前外观出发，只把 incoming 中允许的装备键/Customize 键覆盖进去。
     /// 解码失败或读不到目标当前外观时返回 false，绝不回退到全量 ApplyState，避免衣橱越权改色/改其他部位。
     /// </summary>
