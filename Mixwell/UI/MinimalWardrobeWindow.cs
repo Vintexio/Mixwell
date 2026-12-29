@@ -179,6 +179,7 @@ public sealed partial class MinimalWardrobeWindow : Window
     private bool _toastShowUndo;
     private DateTime _toastUntilUtc = DateTime.MinValue;
     private EquipSlot _drawerSlot = EquipSlot.Feet;
+    private string? _pendingSlotDrawerPopupKey;
     private bool _drawerVariantsOpen;
     private string _drawerSearch = string.Empty;
     private string? _favoriteContextId;
@@ -306,7 +307,9 @@ public sealed partial class MinimalWardrobeWindow : Window
         float contentW = ImGui.GetWindowWidth() - pad * 2f;
 
         bool showToast = DateTime.UtcNow < _toastUntilUtc;
-        float footerHeight = (_wardrobe.HasTemporaryOutfit ? Theme.Scale(isCompactWidth ? 104f : 78f) : 0f)
+        bool showSlotBar = _wardrobe.HasTemporaryOutfit || _wardrobe.LockedSlots.Count > 0
+            || _v3.State.FavoriteSlotPieces.Count > 0 || _wardrobe.CanUndoTryOn || _wardrobe.CanRedoTryOn;
+        float footerHeight = (_wardrobe.HasTemporaryOutfit ? Theme.Scale(isCompactWidth ? 104f : 78f) : showSlotBar ? Theme.Scale(36f) : 0f)
             + (_batchMode ? Theme.Scale(42f) : 0f)
             + (showToast ? Theme.Scale(36f) : 0f);
         float mainHeight = Math.Max(Theme.Scale(220f), ImGui.GetWindowHeight() - ImGui.GetCursorPosY() - footerHeight - pad);
@@ -319,6 +322,7 @@ public sealed partial class MinimalWardrobeWindow : Window
             if (_v3.Undo()) ShowToast("已撤回上一步操作", false, 2);
         }
         if (_wardrobe.HasTemporaryOutfit) DrawTryOnFooter(contentW, isCompactWidth);
+        else if (showSlotBar) DrawCompactSlotFooter(contentW);
 
         ImGui.EndGroup();
         DrawModals();
@@ -730,6 +734,18 @@ public sealed partial class MinimalWardrobeWindow : Window
         ImGui.PopStyleColor(3);
     }
 
+    private void DrawCompactSlotFooter(float contentW)
+    {
+        float barH = Theme.Scale(36f);
+        var min = Theme.Snap(ImGui.GetCursorScreenPos());
+        var max = Theme.Snap(new Vector2(min.X + contentW, min.Y + barH));
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(min, max, Theme.HexToU32(Theme.HexHeaderBg, 0xE6), Theme.Scale(Theme.Rounding), ImDrawFlags.RoundCornersAll);
+        dl.AddRect(min, max, Theme.HexToU32(Theme.HexGold, 0x38), Theme.Scale(Theme.Rounding), ImDrawFlags.RoundCornersAll, 1f);
+        ImGui.SetCursorScreenPos(new Vector2(min.X + Theme.Scale(10f), min.Y + Theme.Scale(5f)));
+        DrawSlotPills();
+    }
+
     private void DrawSlotPills()
     {
         var slots = new[] { (EquipSlot.Head, "头", "Head"), (EquipSlot.Body, "身", "Body"), (EquipSlot.Hands, "手", "Hands"), (EquipSlot.Legs, "腿", "Legs"), (EquipSlot.Feet, "脚", "Feet") };
@@ -752,7 +768,7 @@ public sealed partial class MinimalWardrobeWindow : Window
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Theme.ColCardHover);
         ImGui.PushStyleColor(ImGuiCol.Text, locked ? Theme.ColDarkText : highlighted ? Theme.ColCyan : Theme.ColMuted);
         string text = locked ? $"{label}[锁]" : label;
-        if (ImGui.SmallButton($"{text}##slot_{key}")) { _drawerSlot = slot; _drawerVariantsOpen = false; _drawerSearch = string.Empty; ImGui.OpenPopup($"##SlotDrawer_{key}"); }
+        if (ImGui.SmallButton($"{text}##slot_{key}")) { _drawerSlot = slot; _drawerVariantsOpen = false; _drawerSearch = string.Empty; _pendingSlotDrawerPopupKey = key; }
         bool right = ImGui.IsItemClicked(ImGuiMouseButton.Right);
         ImGui.PopStyleColor(3);
         if (right && key != "Accessories")

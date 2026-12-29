@@ -32,6 +32,11 @@ public sealed partial class MinimalWardrobeWindow
 
     private void DrawSlotDrawerPopups()
     {
+        if (!string.IsNullOrWhiteSpace(_pendingSlotDrawerPopupKey))
+        {
+            ImGui.OpenPopup($"##SlotDrawer_{_pendingSlotDrawerPopupKey}");
+            _pendingSlotDrawerPopupKey = null;
+        }
         string key = _drawerSlot is EquipSlot.Ears or EquipSlot.Neck or EquipSlot.Wrists or EquipSlot.RFinger or EquipSlot.LFinger ? "Accessories" : _drawerSlot.ToString();
         string popupId = $"##SlotDrawer_{key}";
         ImGui.SetNextWindowSizeConstraints(new Vector2(Theme.Scale(336f), 0f), new Vector2(Theme.Scale(420f), Theme.Scale(480f)));
@@ -97,8 +102,26 @@ public sealed partial class MinimalWardrobeWindow
         foreach (var grp in mod.OptionGroups)
         {
             if (grp.Options == null || grp.Options.Count == 0) continue;
-            string current = grp.Options[0];
-            if (_v3.State.ModSavedOptions.TryGetValue(mod.DirectoryName, out var saved) && saved.TryGetValue(grp.GroupName, out var values) && values.Count > 0) current = values[0];
+            var savedValues = _v3.State.ModSavedOptions.TryGetValue(mod.DirectoryName, out var saved) && saved.TryGetValue(grp.GroupName, out var values)
+                ? values : new List<string>();
+            if (string.Equals(grp.Type, "Multi", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var option in grp.Options)
+                {
+                    bool enabled = savedValues.Contains(option, StringComparer.OrdinalIgnoreCase);
+                    if (ImGui.Checkbox($"{option}##drawer_multi_{grp.GroupName}_{option}", ref enabled))
+                    {
+                        var updated = savedValues.Where(x => !string.Equals(x, option, StringComparison.OrdinalIgnoreCase)).ToList();
+                        if (enabled) updated.Add(option);
+                        _v3.Mutate(s => { if (!s.ModSavedOptions.TryGetValue(mod.DirectoryName, out var map)) s.ModSavedOptions[mod.DirectoryName] = map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase); map[grp.GroupName] = updated; });
+                        _modSourceRedrawAfterMultiOption(mod, grp.GroupName, updated);
+                        ShowToast("已更新多选变体。", false, 2);
+                        savedValues = updated;
+                    }
+                }
+                continue;
+            }
+            string current = savedValues.Count > 0 ? savedValues[0] : grp.Options[0];
             ImGui.SetNextItemWidth(Theme.Scale(210f));
             if (ImGui.BeginCombo($"{grp.GroupName}##drawer_opt_{grp.GroupName}", current))
             {
@@ -114,6 +137,13 @@ public sealed partial class MinimalWardrobeWindow
         }
         if (_penumbra != null && ImGui.SmallButton("在 Penumbra 中打开")) _penumbra.TryOpenModInPenumbra(mod.DirectoryName, mod.DisplayName);
         ImGui.EndChild();
+    }
+
+    private void _modSourceRedrawAfterMultiOption(ModEntry mod, string groupName, IReadOnlyList<string> options)
+    {
+        if (_penumbra?.GetCurrentCollection() is { } collection)
+            _penumbra.TrySetModSettings(collection.Id, mod.DirectoryName, groupName, options);
+        _penumbra?.RedrawSelf();
     }
 
     private void DrawFavoritePieceGrid(EquipSlot slot)

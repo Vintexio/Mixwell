@@ -413,6 +413,7 @@ public sealed partial class MinimalWardrobeWindow
         if (!string.IsNullOrWhiteSpace(preset.CoverImagePath)) _coverCache.Invalidate(preset.CoverImagePath);
         if (_previewCache.TryCaptureGameWindowCenter($"preset_{preset.Id}", out var savedPath, PreviewCacheService.FullSlotTag, out var fail))
         {
+            if (string.IsNullOrWhiteSpace(savedPath)) { ShowToast("未能生成搭配封面。", false, 3); return; }
             preset.CoverImagePath = savedPath;
             _coverCache.Invalidate(savedPath);
             _saveConfig();
@@ -426,6 +427,7 @@ public sealed partial class MinimalWardrobeWindow
         if (!string.IsNullOrWhiteSpace(card.CoverImagePath)) _coverCache.Invalidate(card.CoverImagePath);
         if (_previewCache.TryCaptureGameWindowCenter($"char_{card.Id}", out var savedPath, PreviewCacheService.FullSlotTag, out var fail))
         {
+            if (string.IsNullOrWhiteSpace(savedPath)) { ShowToast("未能生成角色卡封面。", false, 3); return; }
             card.CoverImagePath = savedPath;
             _coverCache.Invalidate(savedPath);
             _saveConfig();

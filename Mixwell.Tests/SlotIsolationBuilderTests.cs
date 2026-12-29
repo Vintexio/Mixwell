@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using Newtonsoft.Json;
 using Xunit;
 using ModAtlas.Core.Models;
@@ -8,6 +10,47 @@ namespace Mixwell.Tests;
 
 public sealed class SlotIsolationBuilderTests
 {
+    [Fact]
+    public void ResolveHonorsSingleAndMultiOptionSnapshots()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mixwell-slot-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "head.mdl"), "head");
+            File.WriteAllText(Path.Combine(dir, "body.mdl"), "body");
+            File.WriteAllText(Path.Combine(dir, "red.tex"), "red");
+            File.WriteAllText(Path.Combine(dir, "blue.tex"), "blue");
+            var meta = new
+            {
+                DefaultData = new { Files = new Dictionary<string, string> { ["chara/equipment/e0001/model/c0101e0001_met.mdl"] = "head.mdl" } },
+                Groups = new object[]
+                {
+                    new { Name = "Body", Type = "Single", DefaultSettings = 0, Options = new object[]
+                    {
+                        new { Name = "BodyOption", Files = new Dictionary<string, string> { ["chara/equipment/e0001/model/c0101e0001_top.mdl"] = "body.mdl" } },
+                        new { Name = "OtherBody", Files = new Dictionary<string, string> { ["chara/equipment/e0001/model/c0101e0001_top.mdl"] = "missing.mdl" } }
+                    } },
+                    new { Name = "Color", Type = "Multi", Options = new object[]
+                    {
+                        new { Name = "Red", Files = new Dictionary<string, string> { ["chara/equipment/e0001/texture/red.tex"] = "red.tex" } },
+                        new { Name = "Blue", Files = new Dictionary<string, string> { ["chara/equipment/e0001/texture/blue.tex"] = "blue.tex" } }
+                    } }
+                }
+            };
+            File.WriteAllText(Path.Combine(dir, "meta.json"), JsonConvert.SerializeObject(meta));
+            var resolved = new SlotIsolationBuilder().Resolve(dir, new Dictionary<string, List<string>>
+            {
+                ["Body"] = new() { "BodyOption" },
+                ["Color"] = new() { "Blue" }
+            });
+            Assert.Contains(resolved.Keys, x => x.EndsWith("_met.mdl"));
+            Assert.Contains(resolved.Keys, x => x.EndsWith("_top.mdl"));
+            Assert.Contains(resolved.Keys, x => x.EndsWith("blue.tex"));
+            Assert.DoesNotContain(resolved.Keys, x => x.EndsWith("red.tex"));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
     [Fact]
     public void FeetKeepsShoModelOnly()
     {

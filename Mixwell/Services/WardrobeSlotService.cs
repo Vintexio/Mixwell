@@ -89,6 +89,7 @@ public sealed partial class WardrobeSlotService : IDisposable
         public Dictionary<WardrobeApplyScope, string> ActiveMods { get; init; } = new();
         public HashSet<EquipSlot> LockedSlots { get; init; } = new();
         public Dictionary<EquipSlot, string> LockedActiveMods { get; init; } = new();
+        public List<IsolatedSlotMount> IsolatedSlotMounts { get; init; } = new();
         public string? GlamourerState { get; init; }
     }
     private sealed class TryOnHistoryEntry { public TryOnSnapshot Before { get; init; } = new(); public TryOnSnapshot After { get; init; } = new(); }
@@ -152,6 +153,7 @@ public sealed partial class WardrobeSlotService : IDisposable
         return true;
     }
     public void ClearAllSlotLocks() { foreach (var slot in _isolatedSlots.Keys.ToList()) RemoveIsolatedSlot(slot); _lockedSlots.Clear(); _lockedSlotActiveMods.Clear(); }
+    public void ClearIsolatedSlots() { foreach (var slot in _isolatedSlots.Keys.ToList()) RemoveIsolatedSlot(slot); }
 
     public IReadOnlyList<IsolatedSlotMount> GetActiveIsolatedSlotsSnapshot() => _isolatedSlots.Select(x => new IsolatedSlotMount { SlotKey = x.Key.ToString(), ModDir = x.Value.ModDir, OptionSnapshot = CloneSettings(x.Value.Options) }).ToList();
 
@@ -210,7 +212,7 @@ public sealed partial class WardrobeSlotService : IDisposable
         EquipSlot.RFinger or EquipSlot.LFinger => category == 12,
         _ => false,
     };
-    private TryOnSnapshot CaptureTryOnSnapshot() => new() { ActiveMods = new(_activeTempMods), LockedSlots = new(_lockedSlots), LockedActiveMods = new(_lockedSlotActiveMods), GlamourerState = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null };
+    private TryOnSnapshot CaptureTryOnSnapshot() => new() { ActiveMods = new(_activeTempMods), LockedSlots = new(_lockedSlots), LockedActiveMods = new(_lockedSlotActiveMods), IsolatedSlotMounts = GetActiveIsolatedSlotsSnapshot().ToList(), GlamourerState = _appearance.IsAvailable ? _appearance.CapturePlayerStateBase64() : null };
     private void CaptureTryOnHistoryBefore() { }
     private void RecordTryOnHistory(TryOnSnapshot before) { _tryOnUndo.Add(new TryOnHistoryEntry { Before=before, After=CaptureTryOnSnapshot() }); if (_tryOnUndo.Count>MaxHistory) _tryOnUndo.RemoveAt(0); _tryOnRedo.Clear(); }
     private bool RestoreTryOnSnapshot(TryOnSnapshot snapshot)
@@ -219,6 +221,7 @@ public sealed partial class WardrobeSlotService : IDisposable
         foreach (var (scope, dir) in snapshot.ActiveMods) _modSource.TrySetTemporaryModOnPlayer(dir, true, WardrobeSafetyPolicy.ClothingBasePriority, new Dictionary<string,List<string>>());
         _activeTempMods.Clear(); foreach (var pair in snapshot.ActiveMods) _activeTempMods[pair.Key]=pair.Value;
         _lockedSlots.Clear(); foreach (var slot in snapshot.LockedSlots) _lockedSlots.Add(slot); _lockedSlotActiveMods.Clear(); foreach (var pair in snapshot.LockedActiveMods) _lockedSlotActiveMods[pair.Key]=pair.Value;
+        RestoreIsolatedSlots(snapshot.IsolatedSlotMounts);
         if (!string.IsNullOrWhiteSpace(snapshot.GlamourerState) && _appearance.IsAvailable) _appearance.ApplyPlayerStateBase64(snapshot.GlamourerState);
         SyncActiveSlotConfig(); return true;
     }

@@ -684,12 +684,13 @@ public sealed class PresetService : IDisposable
     {
         if (preset == null) { feedback = "找不到这套搭配。"; return false; }
         if (string.IsNullOrWhiteSpace(preset.GlamourerStateBase64)) { feedback = "这套旧记录没有完整外观快照，无法应用到目标。"; return false; }
-        if (objectIndex <= 0) { feedback = "目标无效：请先在游戏里选中要换装的玩家 / 宠物。"; return false; }
+        if (objectIndex < 0) { feedback = "目标无效：请先在游戏里选中要换装的玩家 / 宠物。"; return false; }
         if (_autoCapture.IsRunning) { feedback = "正在拍图或散件试穿，请稍候再应用。"; return false; }
         if (_capturePresetId != null) { feedback = "正在给新搭配拍全身封面，拍完再应用。"; return false; }
         if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法应用整套外观。"; return false; }
         if (objectIndex == 0)
         {
+            _wardrobe?.ClearIsolatedSlots();
             _wardrobe?.ClearAllSlotLocks();
             if (preset.IsolatedSlotMounts is { Count: > 0 }) _wardrobe?.RestoreIsolatedSlots(preset.IsolatedSlotMounts);
         }
