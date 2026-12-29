@@ -259,7 +259,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         if (_appearance is GlamourerAdapter glamourerAdapter) glamourerAdapter.SubscribePlayerStateChangedWithType((actorAddr, changeType) =>
         {
-            if (objectTable.LocalPlayer is not { } lp || actorAddr != lp.Address || _presetService.IsApplying || _wardrobe.IsApplying || _wardrobe.IsPenumbraTryOnActive || _wardrobe.IsGlaImportPreviewing) return;
+            if (objectTable.LocalPlayer is not { } lp || actorAddr != lp.Address || _presetService.IsApplying || _presetService.IsGlaOutfitImportPreviewing || _wardrobe.IsApplying || _wardrobe.IsPenumbraTryOnActive || _wardrobe.IsGlaImportPreviewing) return;
             var job = lp.ClassJob.RowId;
             if (changeType is StateChangeType.Design or StateChangeType.Reset or StateChangeType.Reapply)
                 _presetService.OnGlamourerAutomationStateChanged(job);

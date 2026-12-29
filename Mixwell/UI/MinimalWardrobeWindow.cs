@@ -170,9 +170,18 @@ public sealed partial class MinimalWardrobeWindow : Window
     private string? _openTweakPopoverPresetId;
 
     private string? _optionsModDir;
+    private string? _highResPreviewPath;
+    private bool _highResPreviewOpen;
     private string _toastText = string.Empty;
     private bool _toastShowUndo;
     private DateTime _toastUntilUtc = DateTime.MinValue;
+
+    private void OpenHighResPreview(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        _highResPreviewPath = path;
+        _highResPreviewOpen = true;
+    }
 
     public MinimalWardrobeWindow(
         Configuration config,
@@ -364,7 +373,10 @@ public sealed partial class MinimalWardrobeWindow : Window
         ImGui.InvisibleButton("##HeaderDragBg", new Vector2(winW, headerH));
         ImGui.SetItemAllowOverlap();
         if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
-            ImGui.SetWindowPos(winPos + ImGui.GetIO().MouseDelta);
+        {
+            var nextPos = winPos + ImGui.GetIO().MouseDelta;
+            ImGui.SetWindowPos(new Vector2(nextPos.X, Math.Max(0f, nextPos.Y)));
+        }
 
         float padX = Theme.Scale(isCompactWidth ? 12f : 16f);
         float row1CenterY = winPos.Y + Theme.Scale(isCompactWidth ? 23f : Theme.HeaderHeight * 0.5f);

@@ -253,6 +253,7 @@ public sealed partial class MinimalWardrobeWindow
 
         ImGui.PushID(mod.DirectoryName);
         ImGui.BeginGroup();
+        var cardMin = ImGui.GetCursorScreenPos();
         bool dimForRaceHint = isHeadOrHair && _hairRaceFilter != "__CURRENT__" && !string.IsNullOrWhiteSpace(currentRace) && raceIncompatible;
         if (dimForRaceHint) ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 0.58f);
         var interaction = ModCardWidget.DrawModCard(new ModCardViewModel
@@ -273,6 +274,26 @@ public sealed partial class MinimalWardrobeWindow
             EnableDropTarget = _sortMode == 2,
         }, cardW, cardH);
         if (dimForRaceHint) ImGui.PopStyleVar();
+        var afterCardPos = ImGui.GetCursorScreenPos();
+
+        bool hoverActionConsumed = DrawCardHoverActions(
+            mod.DirectoryName, cardMin, cardW, cardH, interaction.Hovered, previewPaths.Count > 0, afterCardPos,
+            out bool capClick, out bool prevClick, out bool moreClick);
+        if (capClick)
+        {
+            foreach (var p in previewPaths) _coverCache.Invalidate(p);
+            _lastCaptureModDir = mod.DirectoryName;
+            bool ok = _autoCapture.StartSingleCapture(mod, out var fb, scope, alreadyWearing: isWorn);
+            ShowToast(ok ? "已启动单拍封面" : fb);
+        }
+        else if (prevClick && previewPaths.Count > 0)
+        {
+            OpenHighResPreview(previewPaths[0]);
+        }
+        else if (moreClick)
+        {
+            ImGui.OpenPopup("##CardCtx");
+        }
 
         if (!string.IsNullOrWhiteSpace(interaction.DroppedPayloadData) && _sortMode == 2 && visibleOrder != null)
         {
@@ -280,7 +301,11 @@ public sealed partial class MinimalWardrobeWindow
                 ShowToast("已调整自定义排序", true);
         }
 
-        if (interaction.GearClicked)
+        if (hoverActionConsumed)
+        {
+            // 已由悬停快捷按钮处理，不触发卡片左键穿戴
+        }
+        else if (interaction.GearClicked)
         {
             _optionsModDir = mod.DirectoryName;
             ImGui.OpenPopup("##OptionsPopover");
@@ -356,15 +381,19 @@ public sealed partial class MinimalWardrobeWindow
                 }
                 ImGui.EndMenu();
             }
-            if (ImGui.BeginMenu("管理显示部位"))
+            if (ImGui.BeginMenu("所属分类"))
             {
                 foreach (var (sKey, sLabel, _, _) in PrimarySlots.Skip(1))
                 {
                     bool visible = MatchesPrimarySlot(mod, sKey);
-                    if (ImGui.MenuItem(sLabel, string.Empty, visible))
-                        _v3.SetSlotVisibility(mod.DirectoryName, sKey, !visible);
+                    if (ImGui.Checkbox(sLabel, ref visible))
+                        _v3.SetSlotVisibility(mod.DirectoryName, sKey, visible);
                 }
                 ImGui.EndMenu();
+            }
+            else if (ImGui.IsItemHovered())
+            {
+                ImGui.SetTooltip("控制该 Mod 出现在衣橱的哪些分类页（不修改原文件）");
             }
             ImGui.Separator();
             if (ImGui.MenuItem("移出衣橱（不删文件）"))

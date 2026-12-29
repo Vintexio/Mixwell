@@ -65,15 +65,20 @@ public sealed partial class MinimalWardrobeWindow
 
             ImGui.SameLine(0, Theme.Scale(8f));
             bool globalPrioActive = _config.GlobalBindingPriority;
-            if (globalPrioActive) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
-            if (ImGui.SmallButton(globalPrioActive ? "全局优先 ●" : "全局优先"))
+            bool hasBoundPreset = allPresets.Any(IsPresetBound);
+            bool showGlobalPriority = globalPrioActive || (resident != null && hasBoundPreset);
+            if (showGlobalPriority && globalPrioActive) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
+            if (showGlobalPriority)
             {
-                _presetService.SetGlobalBindingPriority(!globalPrioActive, out var fb);
-                ShowToast(fb);
+                if (ImGui.SmallButton(globalPrioActive ? "全局优先 ●" : "全局优先"))
+                {
+                    _presetService.SetGlobalBindingPriority(!globalPrioActive, out var fb);
+                    ShowToast(fb);
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("开启后全职业常驻临时压过各职业绑定，不删除原职业标记");
             }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("开启后全职业常驻临时压过各职业绑定，不删除原职业标记");
-            if (globalPrioActive) ImGui.PopStyleColor();
+            if (showGlobalPriority && globalPrioActive) ImGui.PopStyleColor();
 
             if (resident != null && !_presetService.IsWearingPreset(resident.Id))
             {
@@ -129,6 +134,7 @@ public sealed partial class MinimalWardrobeWindow
                 if (i % cols != 0) ImGui.SameLine(0, gap);
                 ImGui.PushID(card.Id);
                 ImGui.BeginGroup();
+                var cardMin = ImGui.GetCursorScreenPos();
                 var coverTex = !string.IsNullOrWhiteSpace(card.CoverImagePath)
                     ? _coverCache.TryGetTexture(card.CoverImagePath)
                     : null;
@@ -143,9 +149,10 @@ public sealed partial class MinimalWardrobeWindow
                         ? card.RaceDisplayName
                         : $"{card.RaceDisplayName} · {card.Note}",
                 }, cardW, cardH);
+                var afterCardPos = ImGui.GetCursorScreenPos();
+                bool charConsumed = false;
                 if (isActive && _wardrobe.HasActiveCharacterTweak)
                 {
-                    var cardMin = ImGui.GetItemRectMin();
                     var badgeSize = Theme.Scale(18f);
                     var radius = Theme.Scale(4f);
                     var p = cardMin + new Vector2(cardW - Theme.Scale(25f), Theme.Scale(7f));
@@ -156,15 +163,39 @@ public sealed partial class MinimalWardrobeWindow
                     var center = p + new Vector2(radius, radius);
                     dl.AddCircleFilled(center, Theme.Scale(hovered ? 8.5f : 7f), Theme.HexToU32(Theme.HexGold, hovered ? (byte)0x55 : (byte)0x30));
                     dl.AddCircleFilled(center, Theme.Scale(4f), Theme.HexToU32(Theme.HexGold, 0xFF));
-                    if (hovered && ImGui.IsItemClicked()) _openCharacterTweakPopover = true;
+                    if (hovered && ImGui.IsItemClicked()) { _openCharacterTweakPopover = true; charConsumed = true; }
+                    ImGui.SetCursorScreenPos(afterCardPos);
                 }
-                if (interaction.CardClicked)
+                bool charHoverConsumed = DrawCardHoverActions(
+                    card.Id, cardMin, cardW, cardH, interaction.Hovered, !string.IsNullOrWhiteSpace(card.CoverImagePath), afterCardPos,
+                    out bool charCapClick, out bool charPrevClick, out bool charMoreClick);
+                if (charCapClick)
+                {
+                    CaptureCharacterCardCover(card);
+                    charConsumed = true;
+                }
+                else if (charPrevClick)
+                {
+                    OpenHighResPreview(card.CoverImagePath);
+                    charConsumed = true;
+                }
+                else if (charMoreClick)
+                {
+                    ImGui.OpenPopup($"##char_ctx_{card.Id}");
+                    charConsumed = true;
+                }
+                if (interaction.CardClicked && !charConsumed && !charHoverConsumed)
                 {
                     _wardrobe.SwitchCharacterCard(card, out var feedback);
                     ShowToast(feedback, false, 4);
                 }
                 if (ImGui.BeginPopupContextItem($"##char_ctx_{card.Id}"))
                 {
+                    if (ImGui.MenuItem("一键抓拍当前画面为封面"))
+                        CaptureCharacterCardCover(card);
+                    if (!string.IsNullOrWhiteSpace(card.CoverImagePath) && ImGui.MenuItem("查看高清大图"))
+                        OpenHighResPreview(card.CoverImagePath);
+                    ImGui.Separator();
                     if (ImGui.MenuItem($"查看已记底模 ({card.DiffMods.Count})"))
                         _openCharDiffPopoverId = card.Id;
                     if (isActive && _wardrobe.HasActiveCharacterTweak && ImGui.MenuItem("用当前发型/妆容更新此角色卡"))
@@ -211,13 +242,7 @@ public sealed partial class MinimalWardrobeWindow
                 ImGui.PushID(preset.Id);
                 ImGui.BeginGroup();
 
-                string? coverPath = null;
-                var firstModDir = preset.EnabledMods.FirstOrDefault()?.ModDir;
-                if (!string.IsNullOrWhiteSpace(firstModDir))
-                {
-                    var paths = _previewCache.GetPreviewPaths(firstModDir);
-                    if (paths.Count > 0) coverPath = paths[0];
-                }
+                string? coverPath = string.IsNullOrWhiteSpace(preset.CoverImagePath) ? null : preset.CoverImagePath;
                 var coverTex = !string.IsNullOrWhiteSpace(coverPath) ? _coverCache.TryGetTexture(coverPath) : null;
 
                 var cardMin = ImGui.GetCursorScreenPos();
@@ -238,7 +263,22 @@ public sealed partial class MinimalWardrobeWindow
                 var afterCardPos = ImGui.GetCursorScreenPos();
 
                 bool badgeConsumed = DrawPresetBadges(preset, cardMin, cardW, cardH, isWearing, isResident, interaction.Hovered, afterCardPos);
-                if (interaction.CardClicked && !badgeConsumed)
+                bool hoverConsumed = DrawCardHoverActions(
+                    preset.Id, cardMin, cardW, cardH, interaction.Hovered, !string.IsNullOrWhiteSpace(coverPath), afterCardPos,
+                    out bool presetCapClick, out bool presetPrevClick, out bool presetMoreClick);
+                if (presetCapClick)
+                {
+                    CapturePresetCover(preset);
+                }
+                else if (presetPrevClick)
+                {
+                    OpenHighResPreview(coverPath);
+                }
+                else if (presetMoreClick)
+                {
+                    ImGui.OpenPopup($"##preset_ctx_{preset.Id}");
+                }
+                if (interaction.CardClicked && !badgeConsumed && !hoverConsumed)
                 {
                     _presetService.ApplyPreset(preset, out var feedback);
                     ShowToast(feedback);
@@ -246,6 +286,11 @@ public sealed partial class MinimalWardrobeWindow
 
                 if (ImGui.BeginPopupContextItem($"##preset_ctx_{preset.Id}"))
                 {
+                    if (ImGui.MenuItem("一键抓拍当前画面为封面"))
+                        CapturePresetCover(preset);
+                    if (!string.IsNullOrWhiteSpace(coverPath) && ImGui.MenuItem("查看高清大图"))
+                        OpenHighResPreview(coverPath);
+                    ImGui.Separator();
                     if (ImGui.MenuItem("管理职业/职能绑定..."))
                         _openBindPopoverPresetId = preset.Id;
                     if (currentJob != 0)
@@ -361,6 +406,96 @@ public sealed partial class MinimalWardrobeWindow
             }
         }
         ImGui.EndPopup();
+    }
+
+    private void CapturePresetCover(ModPreset preset)
+    {
+        if (!string.IsNullOrWhiteSpace(preset.CoverImagePath)) _coverCache.Invalidate(preset.CoverImagePath);
+        if (_previewCache.TryCaptureGameWindowCenter($"preset_{preset.Id}", out var savedPath, PreviewCacheService.FullSlotTag, out var fail))
+        {
+            preset.CoverImagePath = savedPath;
+            _coverCache.Invalidate(savedPath);
+            _saveConfig();
+            ShowToast($"已更新「{preset.Name}」封面");
+        }
+        else ShowToast($"抓拍失败：{fail}");
+    }
+
+    private void CaptureCharacterCardCover(CharacterCard card)
+    {
+        if (!string.IsNullOrWhiteSpace(card.CoverImagePath)) _coverCache.Invalidate(card.CoverImagePath);
+        if (_previewCache.TryCaptureGameWindowCenter($"char_{card.Id}", out var savedPath, PreviewCacheService.FullSlotTag, out var fail))
+        {
+            card.CoverImagePath = savedPath;
+            _coverCache.Invalidate(savedPath);
+            _saveConfig();
+            ShowToast($"已更新「{card.Name}」封面");
+        }
+        else ShowToast($"抓拍失败：{fail}");
+    }
+
+    private bool DrawCardHoverActions(
+        string id,
+        Vector2 cardMin,
+        float cardW,
+        float cardH,
+        bool cardHovered,
+        bool hasCover,
+        Vector2 afterCardPos,
+        out bool captureClicked,
+        out bool previewClicked,
+        out bool moreClicked)
+    {
+        captureClicked = false;
+        previewClicked = false;
+        moreClicked = false;
+
+        float btnSize = Theme.Scale(24f);
+        float gap = Theme.Scale(5f);
+        int count = hasCover ? 3 : 2;
+        float totalW = count * btnSize + (count - 1) * gap;
+        float startX = cardMin.X + cardW - totalW - Theme.Scale(7f);
+        float y = cardMin.Y + cardH - Theme.Scale(52f);
+
+        var mouse = ImGui.GetMousePos();
+        bool inCard = mouse.X >= cardMin.X && mouse.X <= cardMin.X + cardW
+            && mouse.Y >= cardMin.Y && mouse.Y <= cardMin.Y + cardH;
+        if (!cardHovered && !inCard) return false;
+
+        bool consumed = false;
+        var dl = ImGui.GetWindowDrawList();
+        float curX = startX;
+
+        bool DrawIconBtn(string suffix, FontAwesomeIcon icon, string tip)
+        {
+            var p = new Vector2(curX, y);
+            curX += btnSize + gap;
+            ImGui.SetCursorScreenPos(p);
+            ImGui.InvisibleButton($"##hov_{suffix}_{id}", new Vector2(btnSize, btnSize));
+            bool hov = ImGui.IsItemHovered();
+            bool clk = hov && ImGui.IsItemClicked(ImGuiMouseButton.Left);
+            if (hov)
+            {
+                consumed = true;
+                ImGui.SetTooltip(tip);
+            }
+            var center = p + new Vector2(btnSize * 0.5f, btnSize * 0.5f);
+            dl.AddCircleFilled(center, btnSize * 0.5f, hov ? Theme.HexToU32(0x1E1D24, 0xEE) : Theme.HexToU32(0x141318, 0xCC));
+            dl.AddCircle(center, btnSize * 0.5f, hov ? Theme.HexToU32(Theme.HexGold, 0xE0) : Theme.HexToU32(0xFFFFFF, 0x35), 0, 1f);
+            ImGui.PushFont(UiBuilder.IconFont);
+            var glyph = icon.ToIconString();
+            var gs = ImGui.CalcTextSize(glyph);
+            dl.AddText(center - gs * 0.5f, hov ? Theme.HexToU32(Theme.HexGold, 0xFF) : Theme.HexToU32(0xF5EFE6, 0xE6), glyph);
+            ImGui.PopFont();
+            return clk;
+        }
+
+        captureClicked = DrawIconBtn("cap", FontAwesomeIcon.Camera, "一键抓拍当前画面为封面");
+        if (hasCover) previewClicked = DrawIconBtn("zoom", FontAwesomeIcon.SearchPlus, "查看高清大图");
+        moreClicked = DrawIconBtn("more", FontAwesomeIcon.EllipsisH, "更多操作");
+
+        ImGui.SetCursorScreenPos(afterCardPos);
+        return consumed || captureClicked || previewClicked || moreClicked;
     }
 
     private bool IsPresetBound(ModPreset preset)

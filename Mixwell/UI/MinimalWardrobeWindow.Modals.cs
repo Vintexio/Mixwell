@@ -26,6 +26,33 @@ public sealed partial class MinimalWardrobeWindow
         DrawGlamourerImportModal();
         DrawGlamourerOutfitImportModal();
         DrawSimplePopups();
+        DrawHighResPreviewModal();
+    }
+
+    private void DrawHighResPreviewModal()
+    {
+        if (_highResPreviewOpen)
+        {
+            _highResPreviewOpen = false;
+            ImGui.OpenPopup("##HighResCoverPreview");
+        }
+        if (!ImGui.BeginPopupModal("##HighResCoverPreview", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoTitleBar)) return;
+        bool shouldClose = ImGui.IsKeyPressed(ImGuiKey.Escape);
+        var tex = !string.IsNullOrWhiteSpace(_highResPreviewPath) ? _coverCache.TryGetTexture(_highResPreviewPath) : null;
+        if (tex != null)
+        {
+            float maxW = Theme.Scale(720f), maxH = Theme.Scale(820f);
+            float scale = Math.Min(1f, Math.Min(maxW / Math.Max(1, tex.Width), maxH / Math.Max(1, tex.Height)));
+            if (scale <= 0f) scale = 1f;
+            ImGui.Image(tex.Handle, new Vector2(tex.Width * scale, tex.Height * scale));
+        }
+        else ImGui.TextUnformatted("封面图片暂不可用");
+        ImGui.Spacing();
+        if (ImGui.SmallButton("关闭 (Esc)")) shouldClose = true;
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && !ImGui.IsWindowHovered(ImGuiHoveredFlags.RootAndChildWindows))
+            shouldClose = true;
+        if (shouldClose) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
     }
 
     private List<(Guid Id, string Name, bool HasCustomize, string RaceDisplayName)> _glaDesignCache = new();
