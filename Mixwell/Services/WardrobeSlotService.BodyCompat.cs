@@ -100,10 +100,25 @@ public sealed partial class WardrobeSlotService
     private static bool IsBodyBaseCandidate(ModEntry? entry)
     {
         if (entry == null || string.IsNullOrWhiteSpace(entry.DirectoryName)) return false;
+        if (IsSkeletonLikeMod(entry)) return false;
         if (entry.IsBaseBodyMod) return true;
         if (IsClothingRelatedMod(entry)) return false;
         bool hasBodyCategory = entry.Categories != null && entry.Categories.Contains("体型/皮肤");
         return (hasBodyCategory || LooksLikeBodyPack(entry)) && ProvidesBodyResource(entry);
+    }
+
+    private static bool IsSkeletonLikeMod(ModEntry? entry)
+    {
+        if (entry == null) return false;
+        static bool HasSkeleton(string? value)
+            => !string.IsNullOrWhiteSpace(value)
+               && (value.Contains("skeleton", StringComparison.OrdinalIgnoreCase)
+                   || value.Contains("骨骼", StringComparison.OrdinalIgnoreCase)
+                   || value.Contains(".sklb", StringComparison.OrdinalIgnoreCase));
+        if (HasSkeleton(entry.DirectoryName) || HasSkeleton(entry.DisplayName)) return true;
+        if (entry.ReplacedGamePaths != null && entry.ReplacedGamePaths.Any(HasSkeleton)) return true;
+        if (entry.Categories != null && entry.Categories.Any(HasSkeleton)) return true;
+        return false;
     }
 
     private ModEntry? FindActiveBaseBody(Guid colId)

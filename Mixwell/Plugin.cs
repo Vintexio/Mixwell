@@ -56,6 +56,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ModCoverCache _coverCache;
     private readonly MinimalWardrobeWindow _minimalWardrobeWindow;
     private string? _penumbraPreviewModDir;
+    private Action? _pendingPenumbraAction;
 
     // 防抖配置落盘（避免滑条拖动或连续输入时每帧同步写盘导致 [HITCH]）
     private readonly object _saveConfigLock = new();
@@ -263,6 +264,13 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework framework)
     {
+        var pendingPenumbraAction = _pendingPenumbraAction;
+        _pendingPenumbraAction = null;
+        if (pendingPenumbraAction != null)
+        {
+            try { pendingPenumbraAction(); }
+            catch (Exception ex) { _chatGui.PrintError($"[Mixwell] Penumbra 试穿失败：{ex.Message}"); }
+        }
         FlushPendingConfigSave(force: false);
         _autoCapture.Tick();
         _presetService.Tick();
@@ -355,7 +363,12 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     if (wasPreviewing)
                     {
-                        _wardrobe.RestoreBeforeWardrobe(out _);
+                        _pendingPenumbraAction = () =>
+                        {
+                            _wardrobe.RestorePenumbraUnlockedTryOn(out var fb);
+                            _penumbraPreviewModDir = null;
+                            if (!string.IsNullOrWhiteSpace(fb)) _chatGui.Print(fb);
+                        };
                         _penumbraPreviewModDir = null;
                     }
                     else
@@ -363,10 +376,13 @@ public sealed class Plugin : IDalamudPlugin
                         var scope = mod.HairIds != null && mod.HairIds.Count > 0 && (mod.VanillaItems == null || mod.VanillaItems.Count == 0)
                             ? WardrobeApplyScope.Hair
                             : WardrobeApplyScope.OutfitSet;
-                        if (_wardrobe.ApplyModInScope(mod, scope, null, out var fb, out _))
-                            _penumbraPreviewModDir = modDirectory;
-                        else
-                            _chatGui.PrintError($"[Mixwell] {fb}");
+                        _pendingPenumbraAction = () =>
+                        {
+                            if (_wardrobe.TryOnUnlockedFromPenumbra(mod, scope, out var fb))
+                                _penumbraPreviewModDir = modDirectory;
+                            else if (!string.IsNullOrWhiteSpace(fb))
+                                _chatGui.PrintError($"[Mixwell] {fb}");
+                        };
                     }
                 }
                 ImGui.PopStyleColor(3);
@@ -383,7 +399,12 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.SameLine(0, 6f);
                 if (ImGui.SmallButton("还原##mixwell_pen_restore"))
                 {
-                    _wardrobe.RestoreBeforeWardrobe(out _);
+                    _pendingPenumbraAction = () =>
+                    {
+                        _wardrobe.RestorePenumbraUnlockedTryOn(out var fb);
+                        _penumbraPreviewModDir = null;
+                        if (!string.IsNullOrWhiteSpace(fb)) _chatGui.Print(fb);
+                    };
                     _penumbraPreviewModDir = null;
                 }
                 if (ImGui.IsItemHovered())

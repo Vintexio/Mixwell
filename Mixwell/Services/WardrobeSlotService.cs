@@ -82,6 +82,10 @@ public sealed partial class WardrobeSlotService : IDisposable
     private readonly List<WardrobeHistoryEntry> _history = new();
     private string? _beforeWardrobeGlamourer;
     private string? _beforeWardrobeCharacterKey;
+    private string? _penumbraUnlockedModDir;
+    private WardrobeApplyScope _penumbraUnlockedScope = WardrobeApplyScope.OutfitSet;
+    private bool _penumbraUnlockedWasEnabled;
+    private Guid _penumbraUnlockedColId;
     private string? _lastAppliedGlamourerState;
     private bool _showingPrevious;
     private int _sessionDepth;
@@ -103,6 +107,65 @@ public sealed partial class WardrobeSlotService : IDisposable
     public IReadOnlyDictionary<WardrobeApplyScope, string> ActiveTemporaryMods => _activeTempMods;
     public bool HasTemporaryOutfit => _activeTempMods.Count > 0;
     public bool HasSessionBackup => !string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer) || _beforeWardrobeMods.Count > 0;
+
+    public bool TryOnUnlockedFromPenumbra(ModEntry mod, WardrobeApplyScope scope, out string feedback)
+    {
+        _sessionDepth++;
+        try
+        {
+            if (mod == null || string.IsNullOrWhiteSpace(mod.DirectoryName)) { feedback = "找不到要试穿的 Mod。"; return false; }
+            if (!_modSource.IsAvailable) { feedback = "Penumbra 未连接，无法试穿。"; return false; }
+            if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法试穿。"; return false; }
+            if (_autoCapture.IsRunning || _autoCapture.HideUiForCapture) { feedback = "正在自动拍图，请稍后再试穿。"; return false; }
+            if (string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer))
+            {
+                _beforeWardrobeGlamourer = _appearance.CapturePlayerStateBase64();
+                _beforeWardrobeCharacterKey = GetCurrentCharacterKey();
+            }
+            var colId = _indexService.CurrentCollectionId;
+            if (colId == Guid.Empty || !_modSource.TryGetModSettings(colId, mod.DirectoryName, out var wasEnabled, out _, out var curSettings))
+            { feedback = "Penumbra 当前没有可用合集。"; return false; }
+            if (!string.IsNullOrWhiteSpace(_penumbraUnlockedModDir)
+                && !string.Equals(_penumbraUnlockedModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase)
+                && !_penumbraUnlockedWasEnabled && _penumbraUnlockedColId != Guid.Empty)
+                _modSource.TrySetModEnabled(_penumbraUnlockedColId, _penumbraUnlockedModDir, false);
+            _penumbraUnlockedModDir = mod.DirectoryName;
+            _penumbraUnlockedScope = scope;
+            _penumbraUnlockedWasEnabled = wasEnabled;
+            _penumbraUnlockedColId = colId;
+            if (!wasEnabled && !_modSource.TrySetModEnabled(colId, mod.DirectoryName, true))
+            { feedback = "无法启用该 Mod 进行试穿。"; return false; }
+            var plan = ModActivePathResolver.Resolve(mod, _indexService.LuminaCatalog, CloneSettings(curSettings), null);
+            var activeItems = plan.HasParsedActivePaths ? plan.ActiveVanillaItems : null;
+            ApplyScopedAppearance(mod, scope, null, activeItems, out var detail);
+            ScheduleReapply(mod, scope, null, activeItems);
+            _modSource.RedrawSelf();
+            feedback = $"已解锁试穿「{(string.IsNullOrWhiteSpace(mod.DisplayName) ? mod.DirectoryName : mod.DisplayName)}」：{detail}";
+            return true;
+        }
+        finally { _sessionDepth--; }
+    }
+
+    public bool RestorePenumbraUnlockedTryOn(out string feedback)
+    {
+        _sessionDepth++;
+        try
+        {
+            RestorePenumbraUnlockedModState();
+            return RestoreBeforeWardrobe(out feedback);
+        }
+        finally { _sessionDepth--; }
+    }
+
+    private void RestorePenumbraUnlockedModState()
+    {
+        if (!string.IsNullOrWhiteSpace(_penumbraUnlockedModDir)
+            && !_penumbraUnlockedWasEnabled && _penumbraUnlockedColId != Guid.Empty)
+            _modSource.TrySetModEnabled(_penumbraUnlockedColId, _penumbraUnlockedModDir, false);
+        _penumbraUnlockedModDir = null;
+        _penumbraUnlockedWasEnabled = false;
+        _penumbraUnlockedColId = Guid.Empty;
+    }
 
     /// <summary>当前正在试穿的脚部/整套 Mod，用于「👠 高跟」松手时记忆到对应鞋子。</summary>
     public string? ActiveHeelTargetModDir
@@ -391,6 +454,17 @@ public sealed partial class WardrobeSlotService : IDisposable
 
         try
         {
+            if (string.Equals(_penumbraUnlockedModDir, modDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                var unlockedColId = collectionId != Guid.Empty ? collectionId : _indexService.CurrentCollectionId;
+                var unlockedMod = _indexService.FindByDir(modDirectory);
+                if (unlockedColId == Guid.Empty || unlockedMod == null
+                    || !_modSource.TryGetModSettings(unlockedColId, modDirectory, out _, out _, out var unlockedSettings)) return;
+                var unlockedPlan = ModActivePathResolver.Resolve(unlockedMod, _indexService.LuminaCatalog, CloneSettings(unlockedSettings), null);
+                if (unlockedPlan.HasParsedActivePaths && unlockedPlan.ActiveVanillaItems.Count > 0)
+                    ApplyScopedAppearance(unlockedMod, _penumbraUnlockedScope, null, unlockedPlan.ActiveVanillaItems, out _);
+                return;
+            }
             WardrobeApplyScope? mountedScope = null;
             foreach (var (scope, dir) in _activeTempMods)
             {
@@ -964,6 +1038,7 @@ public sealed partial class WardrobeSlotService : IDisposable
         _sessionDepth++;
         try
         {
+            RestorePenumbraUnlockedModState();
             bool hasSession = _activeTempMods.Count > 0 || _beforeWardrobeMods.Count > 0 || !string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer);
             if (!hasSession) { feedback = "当前没有进行中的散件试穿会话。"; return false; }
             if (_autoCapture.IsRunning) { feedback = "正在自动拍图，请等结束后再还原外观。"; return false; }
@@ -1169,6 +1244,7 @@ public sealed partial class WardrobeSlotService : IDisposable
     {
         _pendingReapply = PendingReapply.None;
         _appliedTargetBindingKeys.Clear();
+        RestorePenumbraUnlockedModState();
         if (_activeTempMods.Count > 0 || _beforeWardrobeMods.Count > 0 || !string.IsNullOrWhiteSpace(_beforeWardrobeGlamourer))
         {
             try { RestoreBeforeWardrobe(out _); }
