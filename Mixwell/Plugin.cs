@@ -208,6 +208,9 @@ public sealed class Plugin : IDalamudPlugin
         _captureOverlayWindow = new CaptureOverlayWindow(_config, _autoCapture);
         _wardrobeV3 = new WardrobeV3Service(dataDir);
         _coverCache = new ModCoverCache(textureProvider);
+        var penumbraConfigDir = System.IO.Path.Combine(
+            System.IO.Path.GetDirectoryName(_pi.ConfigDirectory.FullName) ?? string.Empty,
+            "Penumbra");
         _minimalWardrobeWindow = new MinimalWardrobeWindow(
             _config,
             _indexService,
@@ -220,7 +223,9 @@ public sealed class Plugin : IDalamudPlugin
             objectTable,
             _wardrobeV3,
             SaveConfig,
-            () => _mainWindow.IsOpen = true);
+            () => _mainWindow.IsOpen = true,
+            _modSource as PenumbraAdapter,
+            penumbraConfigDir);
 
         _windowSystem.AddWindow(_mainWindow);
         _windowSystem.AddWindow(_inboxWindow);
