@@ -243,6 +243,7 @@ public sealed class Plugin : IDalamudPlugin
             penAdapter.SubscribeModSettingChanged((colId, modDir) =>
             {
                 _wardrobe.SyncTemporaryModFromCollectionSettings(colId, modDir);
+                _wardrobe.RecordActiveCharacterModChange(colId, modDir);
                 if (_presetService.ActivePresetId != null && !_presetService.IsApplying && !_wardrobe.IsApplying && !_wardrobe.IsPenumbraTryOnActive)
                     _presetService.MarkActivePresetTweaked();
             });

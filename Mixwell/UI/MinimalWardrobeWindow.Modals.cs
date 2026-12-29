@@ -23,7 +23,133 @@ public sealed partial class MinimalWardrobeWindow
     {
         DrawImportModal();
         DrawSettingsModal();
+        DrawGlamourerImportModal();
         DrawSimplePopups();
+    }
+
+    private List<(Guid Id, string Name)> _glaDesignCache = new();
+    private string _glaSearchFilter = string.Empty;
+    private bool _glaImportModalWasOpen;
+    private bool _glaIncludeCPlus = true;
+    private int _glaPreviewAliveCount;
+    private List<string> _glaPreviewMissingMods = new();
+
+    private void RefreshGlamourerDesignCache()
+    {
+        _glaDesignCache = _appearance is GlamourerAdapter ga
+            ? ga.GetGlamourerDesigns().ToList()
+            : new List<(Guid Id, string Name)>();
+    }
+
+    private void DrawGlamourerImportModal()
+    {
+        if (_openGlaImportModal)
+        {
+            _wardrobe.BeginGlamourerImportPreview();
+            RefreshGlamourerDesignCache();
+            _glaSelectedInspect = null;
+            _glaSelectedDesignId = Guid.Empty;
+            _glaPreviewAliveCount = 0;
+            _glaPreviewMissingMods.Clear();
+            _glaSearchFilter = string.Empty;
+            _glaImportModalWasOpen = true;
+            ImGui.OpenPopup("##GlaImportModal");
+            _openGlaImportModal = false;
+        }
+
+        ImGui.SetNextWindowSize(Theme.Scale(520f, 440f), ImGuiCond.Appearing);
+        bool open = true;
+        if (ImGui.BeginPopupModal("##GlaImportModal", ref open, ImGuiWindowFlags.NoResize))
+        {
+            ImGui.TextColored(Theme.ColCyan, "从 Glamourer 试看并导入角色");
+            ImGui.TextColored(Theme.ColMuted, "想新建角色？先在 Glamourer 捏好并保存为 Design，点刷新即可导入。点击列表可实时上身试看。");
+            ImGui.Spacing();
+
+            ImGui.SetNextItemWidth(Theme.Scale(390f));
+            ImGui.InputTextWithHint("##gla_search", "搜索 Glamourer Design 名称...", ref _glaSearchFilter, 128);
+            ImGui.SameLine(0, Theme.Scale(8f));
+            if (ImGui.Button("刷新", Theme.Scale(72f, 0f))) RefreshGlamourerDesignCache();
+            ImGui.Spacing();
+
+            float listH = Theme.Scale(215f);
+            ImGui.BeginChild("##gla_list", new Vector2(0, listH), true);
+            if (_glaDesignCache.Count == 0)
+            {
+                ImGui.TextColored(Theme.ColMuted, "未读取到 Glamourer Design（请确认 Glamourer 已启用并至少保存了 1 个 Design）。");
+            }
+            else if (_appearance is GlamourerAdapter ga)
+            {
+                foreach (var d in _glaDesignCache)
+                {
+                    if (!string.IsNullOrWhiteSpace(_glaSearchFilter)
+                        && !d.Name.Contains(_glaSearchFilter, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (ImGui.Selectable($"{d.Name}##gla_{d.Id}", _glaSelectedDesignId == d.Id))
+                    {
+                        _glaSelectedDesignId = d.Id;
+                        _glaSelectedInspect = ga.InspectGlamourerDesign(d.Id, d.Name);
+                        if (_glaSelectedInspect != null)
+                        {
+                            var (alive, missing) = _wardrobe.PreviewGlamourerDesignForCharacter(_glaSelectedInspect, _glaIncludeHair);
+                            _glaPreviewAliveCount = alive;
+                            _glaPreviewMissingMods = missing;
+                        }
+                    }
+                }
+            }
+            ImGui.EndChild();
+            ImGui.Spacing();
+
+            if (_glaSelectedInspect != null)
+            {
+                if (!_glaSelectedInspect.HasCustomize)
+                    ImGui.TextColored(Theme.ColMuted, "提示：该 Design 未包含捏脸（Customize）数据，可能是纯衣服设计。");
+                else if (_glaPreviewMissingMods.Count > 0)
+                    ImGui.TextColored(Theme.ColGold, $"⚠ 跳过 {_glaPreviewMissingMods.Count} 个已失效旧 Mod：{string.Join("、", _glaPreviewMissingMods.Take(3))}");
+                else if (_glaPreviewAliveCount > 0)
+                    ImGui.TextColored(Theme.ColCyan, $"✓ 已临时提权预览 {_glaPreviewAliveCount} 个关联 Mod（被覆盖的原件已浮出）");
+                else
+                    ImGui.TextColored(Theme.ColMuted, $"✓ 已实时试看「{_glaSelectedInspect.Name}」{_glaSelectedInspect.RaceDisplayName}");
+            }
+
+            ImGui.Checkbox("含发型", ref _glaIncludeHair);
+            if (_glaPreviewAliveCount > 0)
+            {
+                ImGui.SameLine(0, Theme.Scale(14f));
+                ImGui.Checkbox($"沿用该 Design 仍存在的 {_glaPreviewAliveCount} 个旧 Mod 关联", ref _glaImportAliveMods);
+            }
+            bool hasActiveCPlus = _wardrobe.TryGetActiveCustomizePlusProfile(out _, out var cplusName);
+            if (hasActiveCPlus)
+                ImGui.Checkbox($"同时记住当前 C+ 身材（{cplusName}）", ref _glaIncludeCPlus);
+
+            ImGui.Spacing();
+            bool canImport = _glaSelectedInspect != null && _glaSelectedInspect.HasCustomize;
+            if (!canImport) ImGui.BeginDisabled();
+            if (ImGui.Button("收录为角色卡", Theme.Scale(140f, 0f)))
+            {
+                _wardrobe.ImportGlamourerCharacterCard(_glaSelectedInspect!, _glaIncludeHair, hasActiveCPlus && _glaIncludeCPlus, _glaPreviewAliveCount > 0 && _glaImportAliveMods, out var fb);
+                ShowToast(fb, false, 4);
+                _glaImportModalWasOpen = false;
+                ImGui.CloseCurrentPopup();
+            }
+            if (!canImport) ImGui.EndDisabled();
+
+            ImGui.SameLine(0, Theme.Scale(10f));
+            if (ImGui.Button("取消并还原", Theme.Scale(110f, 0f)))
+            {
+                _wardrobe.EndGlamourerImportPreview(false);
+                _glaImportModalWasOpen = false;
+                ImGui.CloseCurrentPopup();
+            }
+
+            ImGui.EndPopup();
+        }
+
+        if (_glaImportModalWasOpen && (!open || !ImGui.IsPopupOpen("##GlaImportModal")))
+        {
+            _glaImportModalWasOpen = false;
+            _wardrobe.EndGlamourerImportPreview(false);
+        }
     }
 
     private static string ExtractPenumbraParentFolder(string? rawPath)

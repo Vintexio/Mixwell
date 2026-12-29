@@ -163,6 +163,16 @@ public class ModPresetItem
     public Dictionary<string, List<string>> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
+[Serializable]
+public class CharacterCardModState
+{
+    public string ModDir { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+    public int Priority { get; set; }
+    public Dictionary<string, List<string>> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
 /// <summary>
 /// OC 瑙掕壊鍗★細淇濆瓨鐜╁鑷畾涔夊瑙傦紙鑲よ壊/鐬宠壊/鍙戣壊/鎸戞煋/鍞囪壊/濡嗗鑹诧級涓庤鑹蹭俊鎭€?
 /// </summary>
@@ -185,6 +195,9 @@ public class CharacterCard
     public string CustomizePlusProfileName { get; set; } = string.Empty;
     /// <summary>瑙掕壊鍗″簳灞傦紙浼樺厛绾?500锛夌粦瀹氱殑 Mod 鐩綍锛堥潰闆?鑰冲熬/搴曟ā/濡嗗绛夛級銆?/summary>
     public List<string> BoundModDirs { get; set; } = new();
+    public string LinkedGlamourerDesignId { get; set; } = string.Empty;
+    public string LinkedGlamourerDesignName { get; set; } = string.Empty;
+    public List<CharacterCardModState> DiffMods { get; set; } = new();
 }
 
 /// <summary>

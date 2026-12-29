@@ -15,6 +15,8 @@ using Newtonsoft.Json.Linq;
 
 namespace ModAtlas.Services;
 
+public sealed record GlamourerDesignInspectResult(Guid DesignId, string Name, bool HasCustomize, string? CustomizeJson, string RaceCode, string RaceDisplayName, List<CharacterCardModState> AssociatedMods);
+
 /// <summary>
 /// Glamourer IPC 适配层（直接使用 Glamourer.Api.IpcSubscribers，100% 匹配本机 Glamourer SP 1.7.1.6）。
 /// </summary>
@@ -1101,6 +1103,34 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
             ProbeAvailability();
             return null;
         }
+    }
+
+    public GlamourerDesignInspectResult? InspectGlamourerDesign(Guid designId, string displayName)
+    {
+        var encoded = GetGlamourerDesignBase64(designId);
+        if (!TryDecodeStateBase64(encoded, out var state)) return null;
+        var customize = FindProp(state, "Customize")?.Value as JObject;
+        var hasCustomize = customize != null && customize.Properties().Any(p =>
+            !(p.Value is JObject o) || FindProp(o, "Apply")?.Value is not JValue v || v.Type != JTokenType.Boolean || v.Value<bool>());
+        string? customizeJson = hasCustomize ? customize!.ToString(Newtonsoft.Json.Formatting.None) : null;
+        TryExtractDesignRequirements(encoded, out _, out _, out var raceCode);
+        raceCode = RaceCatalog.NormalizeRaceCode(raceCode);
+        var raceName = RaceCatalog.TryGetRaceName(raceCode, out var rn) ? rn : string.Empty;
+        var mods = new List<CharacterCardModState>();
+        var modsToken = FindProp(state, "Mods")?.Value;
+        if (modsToken is JArray arr)
+        {
+            foreach (var item in arr.OfType<JObject>())
+            {
+                var dir = (string?)FindProp(item, "Directory")?.Value ?? (string?)FindProp(item, "ModDir")?.Value ?? (string?)FindProp(item, "Name")?.Value ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                var settings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                if (FindProp(item, "Settings")?.Value is JObject so)
+                    foreach (var p in so.Properties()) settings[p.Name] = p.Value is JArray a ? a.Values<string>().Where(x => x != null).ToList()! : new List<string> { p.Value.ToString() };
+                mods.Add(new CharacterCardModState { ModDir = dir, DisplayName = (string?)FindProp(item, "Name")?.Value ?? dir, Enabled = (bool?)FindProp(item, "Enabled")?.Value ?? true, Priority = (int?)FindProp(item, "Priority")?.Value ?? 0, Settings = settings });
+            }
+        }
+        return new GlamourerDesignInspectResult(designId, displayName ?? string.Empty, hasCustomize, customizeJson, raceCode, raceName, mods);
     }
 
     public bool TryExtractDesignRequirements(string? stateBase64, out HashSet<ulong> itemIds, out int hairId, out string raceCode)

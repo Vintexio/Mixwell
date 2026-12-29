@@ -123,6 +123,12 @@ public sealed partial class MinimalWardrobeWindow : Window
     private bool _openNewSubCatModal;
     private bool _openSavePresetModal;
     private bool _openSaveCardModal;
+    private bool _openGlaImportModal;
+    private bool _defaultCardChecked;
+    private Guid _glaSelectedDesignId;
+    private GlamourerDesignInspectResult? _glaSelectedInspect;
+    private bool _glaIncludeHair = true;
+    private bool _glaImportAliveMods = true;
     private bool _openMergeModal;
     private bool _openRenameCatModal;
     private bool _openExternalRestoreConfirm;

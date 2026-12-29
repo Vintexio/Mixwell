@@ -17,20 +17,27 @@ public sealed partial class MinimalWardrobeWindow
 {
     private string? _activeBindPopoverPresetId;
     private string? _activeTweakPopoverPresetId;
+    private string? _openCharDiffPopoverId;
+    private string? _activeCharDiffPopoverId;
 
     private void DrawSavedGallery(float width, float height)
     {
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Scale(14f, 12f));
         ImGui.BeginChild("##SavedGallery", new Vector2(width, height), false);
         bool characters = _activeGallery == "角色";
-        if (ImGui.Button(characters ? "+ 保存当前角色" : "+ 保存当前搭配"))
+        if (characters)
         {
-            if (characters)
+            if (ImGui.Button("+ 从 Glamourer 导入角色")) _openGlaImportModal = true;
+            ImGui.SameLine(0, Theme.Scale(6f));
+            if (ImGui.SmallButton("+ 保存当前角色"))
             {
                 _saveCardName = _objectTable.LocalPlayer?.Name.TextValue ?? "新角色卡";
                 _openSaveCardModal = true;
             }
-            else
+        }
+        else
+        {
+            if (ImGui.Button("+ 保存当前搭配"))
             {
                 _savePresetName = string.Empty;
                 _openSavePresetModal = true;
@@ -86,7 +93,7 @@ public sealed partial class MinimalWardrobeWindow
         {
             ImGui.SameLine(0, Theme.Scale(10f));
             ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Theme.ColMuted, "点击角色卡切换 500 层底模并保留身上服装");
+            ImGui.TextColored(Theme.ColMuted, "点击切换角色 · 在 Penumbra 调好的底模与权重自动按角色记住");
         }
         ImGui.Spacing();
 
@@ -98,6 +105,11 @@ public sealed partial class MinimalWardrobeWindow
 
         if (characters)
         {
+            if (!_defaultCardChecked)
+            {
+                _defaultCardChecked = true;
+                if (_config.CharacterCards.Count == 0) _wardrobe.EnsureDefaultCharacterCardIfEmpty(_objectTable.LocalPlayer?.Name.TextValue);
+            }
             var cards = _config.CharacterCards.ToList();
             if (cards.Count == 0)
             {
@@ -126,15 +138,13 @@ public sealed partial class MinimalWardrobeWindow
                 }, cardW, cardH);
                 if (interaction.CardClicked)
                 {
-                    _config.ActiveCharacterCardId = card.Id;
-                    _saveConfig();
-                    if (!string.IsNullOrWhiteSpace(card.CustomizeJson))
-                        _appearance.ApplyCustomizeJson(card.CustomizeJson, card.IncludeHair);
-                    _wardrobe.ApplyCharacterCardBaseLayer(card.BoundModDirs, null, out var feedback);
+                    _wardrobe.SwitchCharacterCard(card, out var feedback);
                     ShowToast(feedback, false, 4);
                 }
                 if (ImGui.BeginPopupContextItem($"##char_ctx_{card.Id}"))
                 {
+                    if (ImGui.MenuItem($"查看已记底模 ({card.DiffMods.Count})"))
+                        _openCharDiffPopoverId = card.Id;
                     if (ImGui.MenuItem("删除角色卡"))
                     {
                         _config.CharacterCards.RemoveAll(c => c.Id == card.Id);
@@ -148,6 +158,7 @@ public sealed partial class MinimalWardrobeWindow
                 ImGui.EndGroup();
                 ImGui.PopID();
             }
+            DrawCharacterDiffPopover();
         }
         else
         {
@@ -243,6 +254,38 @@ public sealed partial class MinimalWardrobeWindow
         }
         ImGui.EndChild();
         ImGui.PopStyleVar();
+    }
+
+    private void DrawCharacterDiffPopover()
+    {
+        if (_openCharDiffPopoverId != null)
+        {
+            _activeCharDiffPopoverId = _openCharDiffPopoverId;
+            _openCharDiffPopoverId = null;
+            ImGui.OpenPopup("##char_diff_pop");
+        }
+        if (!ImGui.BeginPopup("##char_diff_pop")) return;
+        var card = _config.CharacterCards.FirstOrDefault(c => string.Equals(c.Id, _activeCharDiffPopoverId, StringComparison.OrdinalIgnoreCase));
+        if (card != null)
+        {
+            ImGui.TextColored(Theme.ColCyan, $"「{card.Name}」已记底模 ({card.DiffMods.Count})");
+            ImGui.Separator();
+            if (card.DiffMods.Count == 0)
+            {
+                ImGui.TextColored(Theme.ColMuted, "尚未记录差异底模（切换后在 Penumbra 调整底模会自动记住）。");
+            }
+            else
+            {
+                foreach (var dm in card.DiffMods.ToList())
+                {
+                    ImGui.TextUnformatted($"{dm.DisplayName}  P{dm.Priority}  {(dm.Enabled ? "开" : "关")}");
+                    ImGui.SameLine(0, Theme.Scale(8f));
+                    if (ImGui.SmallButton($"×##{dm.ModDir}"))
+                        _wardrobe.RemoveCharacterCardDiffMod(card, dm.ModDir);
+                }
+            }
+        }
+        ImGui.EndPopup();
     }
 
     private bool IsPresetBound(ModPreset preset)

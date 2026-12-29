@@ -342,6 +342,113 @@ public sealed partial class WardrobeSlotService
         return ok;
     }
 
+    public bool EnsureDefaultCharacterCardIfEmpty(string? defaultName)
+    {
+        if ((_config.CharacterCards?.Count ?? 0) != 0 || !_appearance.IsAvailable) return false;
+        var customize = _appearance.CaptureCustomizeJson(0);
+        if (string.IsNullOrWhiteSpace(customize)) return false;
+        var card = new CharacterCard { Name = string.IsNullOrWhiteSpace(defaultName) ? "默认角色" : defaultName.Trim(), CustomizeJson = customize, DiffMods = new() };
+        _config.CharacterCards ??= new List<CharacterCard>();
+        _config.CharacterCards.Add(card); _config.ActiveCharacterCardId = card.Id; _saveConfig();
+        return true;
+    }
+
+    private static CharacterCardModState CloneCardMod(CharacterCardModState m) => new() { ModDir = m.ModDir, DisplayName = m.DisplayName, Enabled = m.Enabled, Priority = m.Priority, Settings = CloneSettings(m.Settings) };
+
+    public bool SwitchCharacterCard(CharacterCard target, out string feedback)
+    {
+        feedback = string.Empty;
+        if (target == null) { feedback = "找不到角色卡。"; return false; }
+        _isApplyingCharacterCard = true;
+        try
+        {
+            var prev = _config.CharacterCards?.FirstOrDefault(c => string.Equals(c.Id, _config.ActiveCharacterCardId, StringComparison.OrdinalIgnoreCase));
+            var colId = _modSource.GetCurrentCollection()?.Id ?? Guid.Empty;
+            if (colId != Guid.Empty)
+            {
+                _preSwitchEnabledSnapshot.Clear();
+                foreach (var m in _indexService.GetAllEntriesSnapshot())
+                    if (_modSource.TryGetModSettings(colId, m.DirectoryName, out var en, out var pri, out var set) && en)
+                        _preSwitchEnabledSnapshot[m.DirectoryName] = new CharacterCardModState { ModDir = m.DirectoryName, DisplayName = m.DisplayName, Enabled = true, Priority = pri, Settings = CloneSettings(set) };
+                if (prev != null)
+                    foreach (var dm in prev.DiffMods ?? new())
+                        if (_modSource.TryGetModSettings(colId, dm.ModDir, out var en, out var pri, out var set)) { dm.Enabled = en; dm.Priority = pri; dm.Settings = CloneSettings(set); }
+                if (prev != null && prev.Id != target.Id)
+                    foreach (var dm in prev.DiffMods ?? new()) if (!(target.DiffMods ?? new()).Any(x => string.Equals(x.ModDir, dm.ModDir, StringComparison.OrdinalIgnoreCase))) _modSource.TrySetModEnabled(colId, dm.ModDir, false);
+                foreach (var dm in target.DiffMods ?? new())
+                {
+                    _modSource.TrySetModEnabled(colId, dm.ModDir, dm.Enabled); _modSource.TrySetModPriority(colId, dm.ModDir, dm.Priority);
+                    foreach (var kv in dm.Settings ?? new()) _modSource.TrySetModSettings(colId, dm.ModDir, kv.Key, kv.Value);
+                }
+            }
+            var customize = target.CustomizeJson;
+            if (Guid.TryParse(target.LinkedGlamourerDesignId, out var gid) && this._appearance is GlamourerAdapter ga)
+            {
+                var inspected = ga.InspectGlamourerDesign(gid, target.LinkedGlamourerDesignName);
+                if (inspected?.HasCustomize == true && !string.IsNullOrWhiteSpace(inspected.CustomizeJson)) { customize = inspected.CustomizeJson; target.CustomizeJson = customize; }
+            }
+            if (_appearance.IsAvailable && !string.IsNullOrWhiteSpace(customize)) _appearance.ApplyCustomizeJson(customize, target.IncludeHair);
+            bool hasNewC = Guid.TryParse(target.CustomizePlusProfileId, out var newC) && newC != Guid.Empty;
+            if (prev != null && Guid.TryParse(prev.CustomizePlusProfileId, out var oldC) && oldC != Guid.Empty && (!hasNewC || oldC != newC) && _customizePlus?.IsAvailable == true)
+                _customizePlus.TryDisableProfile(oldC);
+            if (hasNewC && _customizePlus?.IsAvailable == true)
+            {
+                _customizePlus.TryEnableProfile(newC);
+                _modAtlasEnabledCustomizeProfileId = newC;
+            }
+            _config.ActiveCharacterCardId = target.Id;
+            _previousCharacterCardId = prev?.Id;
+            _saveConfig();
+            _modSource.RedrawSelf();
+            feedback = $"已切换角色卡「{target.Name}」。"; return true;
+        }
+        finally { _isApplyingCharacterCard = false; }
+    }
+
+    public void RecordActiveCharacterModChange(Guid colId, string modDir)
+    {
+        if (_isApplyingCharacterCard || IsApplying || _presetService?.IsApplying == true || IsPenumbraTryOnActive || _isGlaImportPreviewing || (_config.CharacterCards?.Count ?? 0) <= 1 || string.IsNullOrWhiteSpace(_config.ActiveCharacterCardId) || string.IsNullOrWhiteSpace(modDir)) return;
+        var entry = _indexService.GetAllEntriesSnapshot().FirstOrDefault(x => x.DirectoryName.Equals(modDir, StringComparison.OrdinalIgnoreCase));
+        if (entry == null || entry.VanillaItems?.Any(i => i.EquipSlotCategory is >= 3 and <= 14) == true || entry.Categories.Any(c => c.Contains("装备") || c.Contains("套装") || c.Contains("武器") || c.Contains("UI") || c.Contains("动作"))) return;
+        if (!_modSource.TryGetModSettings(colId, modDir, out var enabled, out var priority, out var settings)) return;
+        var active = _config.CharacterCards.FirstOrDefault(c => c.Id.Equals(_config.ActiveCharacterCardId, StringComparison.OrdinalIgnoreCase)); if (active == null) return;
+        var existing = active.DiffMods.FirstOrDefault(x => x.ModDir.Equals(modDir, StringComparison.OrdinalIgnoreCase));
+        if (!enabled && existing == null && !string.IsNullOrWhiteSpace(_previousCharacterCardId) && _preSwitchEnabledSnapshot.TryGetValue(modDir, out var pre))
+        {
+            var old = _config.CharacterCards.FirstOrDefault(c => c.Id.Equals(_previousCharacterCardId, StringComparison.OrdinalIgnoreCase));
+            if (old != null && !old.DiffMods.Any(x => x.ModDir.Equals(modDir, StringComparison.OrdinalIgnoreCase)))
+                old.DiffMods.Add(CloneCardMod(pre));
+        }
+        if (!enabled && !_preSwitchEnabledSnapshot.ContainsKey(modDir)) { if (existing != null) active.DiffMods.Remove(existing); }
+        else { existing ??= new CharacterCardModState { ModDir = modDir }; existing.DisplayName = entry.DisplayName; existing.Enabled = enabled; existing.Priority = priority; existing.Settings = CloneSettings(settings); if (!active.DiffMods.Contains(existing)) active.DiffMods.Add(existing); }
+        _saveConfig();
+    }
+
+    public bool RemoveCharacterCardDiffMod(CharacterCard card, string modDir) { var m = card?.DiffMods?.FirstOrDefault(x => x.ModDir.Equals(modDir, StringComparison.OrdinalIgnoreCase)); if (m == null) return false; card.DiffMods.Remove(m); _saveConfig(); return true; }
+
+    public void BeginGlamourerImportPreview() { _preImportGlamourerBase64 = _appearance.CapturePlayerStateBase64(); _importPreviewTempMods.Clear(); _isGlaImportPreviewing = true; }
+
+    public (int AliveCount, List<string> MissingModNames) PreviewGlamourerDesignForCharacter(GlamourerDesignInspectResult inspect, bool includeHair)
+    {
+        foreach (var d in _importPreviewTempMods) _modSource.TryRemoveTemporaryModOnPlayer(d); _importPreviewTempMods.Clear(); var missing = new List<string>(); int alive = 0;
+        foreach (var m in inspect.AssociatedMods) { var found = _indexService.GetAllEntriesSnapshot().Any(x => x.DirectoryName.Equals(m.ModDir, StringComparison.OrdinalIgnoreCase)); if (!found) { missing.Add(string.IsNullOrWhiteSpace(m.DisplayName) ? m.ModDir : m.DisplayName); continue; } if (m.Enabled && _modSource.TrySetTemporaryModOnPlayer(m.ModDir, true, 750, CloneSettings(m.Settings))) { _importPreviewTempMods.Add(m.ModDir); alive++; } }
+        if (inspect.HasCustomize && !string.IsNullOrWhiteSpace(inspect.CustomizeJson)) _appearance.ApplyCustomizeJson(inspect.CustomizeJson, includeHair); _modSource.RedrawSelf(); return (alive, missing);
+    }
+
+    public void EndGlamourerImportPreview(bool keepChanges) { foreach (var d in _importPreviewTempMods) _modSource.TryRemoveTemporaryModOnPlayer(d); if (!keepChanges && !string.IsNullOrWhiteSpace(_preImportGlamourerBase64)) _appearance.ApplyPlayerStateBase64(_preImportGlamourerBase64); _modSource.RedrawSelf(); _importPreviewTempMods.Clear(); _preImportGlamourerBase64 = null; _isGlaImportPreviewing = false; }
+
+    public CharacterCard? ImportGlamourerCharacterCard(GlamourerDesignInspectResult inspect, bool includeHair, bool includeActiveCPlus, bool importAliveAssociatedMods, out string feedback)
+    {
+        var card = new CharacterCard { Name = inspect.Name, LinkedGlamourerDesignId = inspect.DesignId.ToString("D"), LinkedGlamourerDesignName = inspect.Name, CustomizeJson = inspect.CustomizeJson ?? string.Empty, RaceCode = inspect.RaceCode, RaceDisplayName = inspect.RaceDisplayName, IncludeHair = includeHair };
+        if (includeActiveCPlus && TryGetActiveCustomizePlusProfile(out var cId, out var cName))
+        {
+            card.CustomizePlusProfileId = cId.ToString("D");
+            card.CustomizePlusProfileName = cName;
+        }
+        if (importAliveAssociatedMods) foreach (var m in inspect.AssociatedMods) if (_indexService.GetAllEntriesSnapshot().Any(x => x.DirectoryName.Equals(m.ModDir, StringComparison.OrdinalIgnoreCase))) card.DiffMods.Add(CloneCardMod(m));
+        _config.CharacterCards ??= new List<CharacterCard>(); _config.CharacterCards.Insert(0, card); EndGlamourerImportPreview(true); SwitchCharacterCard(card, out feedback); _saveConfig(); return card;
+    }
+
     // ===================== OC 角色卡 / 预设套用到目标 =====================
 
     public CharacterCard? SaveCurrentCharacterCard(string name, string? note, out string feedback)

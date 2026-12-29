@@ -91,6 +91,26 @@ public sealed partial class WardrobeSlotService : IDisposable
     private int _sessionDepth;
     // 切职业自动换装刚安排了 450ms 延迟补穿；随后叠加职业绑定武器时保留这套新套装自己的延迟补穿。
     private bool _preserveFreshPresetReapply;
+    private bool _isApplyingCharacterCard;
+    private bool _isGlaImportPreviewing;
+    private string? _preImportGlamourerBase64;
+    private readonly List<string> _importPreviewTempMods = new();
+    private readonly Dictionary<string, CharacterCardModState> _preSwitchEnabledSnapshot = new(StringComparer.OrdinalIgnoreCase);
+    private string? _previousCharacterCardId;
+    public bool IsGlaImportPreviewing => _isGlaImportPreviewing;
+
+    public bool TryGetActiveCustomizePlusProfile(out Guid profileId, out string profileName)
+    {
+        profileId = Guid.Empty;
+        profileName = string.Empty;
+        if (_customizePlus == null || !_customizePlus.IsAvailable) return false;
+        var active = _customizePlus.GetActiveProfileOnPlayer(0);
+        if (!active.HasValue || active.Value == Guid.Empty) return false;
+        profileId = active.Value;
+        var match = _customizePlus.GetProfiles().FirstOrDefault(p => p.Id == active.Value);
+        profileName = string.IsNullOrWhiteSpace(match.Name) ? active.Value.ToString("D") : match.Name;
+        return true;
+    }
 
     private PendingReapply _pendingReapply = PendingReapply.None;
     private DateTime _pendingReapplyAtUtc;
