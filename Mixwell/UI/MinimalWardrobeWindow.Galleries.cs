@@ -4,21 +4,20 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Windowing;
-using Dalamud.Plugin.Services;
-using ModAtlas.Core.Interfaces;
+using Dalamud.Interface.Textures;
 using ModAtlas.Core.Models;
 using ModAtlas.Services;
 
 namespace ModAtlas.UI;
 
 /// <summary>
-/// Mixwell 3.0 极简中文衣橱主窗口（调度层）：
-/// 融合 POV+ Enhanced / AeroFlight 的一体化无红条顶栏、侧栏高亮竖条与分组弹窗卡片，
-/// 底层视觉常量与 ImDrawList 精绘完全解耦在 Theme.cs 与 ModCardWidget.cs。
+/// Mixwell 3.0 极简中文衣橱主窗口 — 角色画廊与搭配画廊（含左上角无框职业印记、全局优先与微调小圆点）。
 /// </summary>
 public sealed partial class MinimalWardrobeWindow
 {
+    private string? _activeBindPopoverPresetId;
+    private string? _activeTweakPopoverPresetId;
+
     private void DrawSavedGallery(float width, float height)
     {
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Theme.Scale(14f, 12f));
@@ -26,12 +25,69 @@ public sealed partial class MinimalWardrobeWindow
         bool characters = _activeGallery == "角色";
         if (ImGui.Button(characters ? "+ 保存当前角色" : "+ 保存当前搭配"))
         {
-            if (characters) { _saveCardName = _objectTable.LocalPlayer?.Name.TextValue ?? "新角色卡"; _openSaveCardModal = true; }
-            else { _savePresetName = string.Empty; _openSavePresetModal = true; }
+            if (characters)
+            {
+                _saveCardName = _objectTable.LocalPlayer?.Name.TextValue ?? "新角色卡";
+                _openSaveCardModal = true;
+            }
+            else
+            {
+                _savePresetName = string.Empty;
+                _openSavePresetModal = true;
+            }
         }
-        ImGui.SameLine(0, Theme.Scale(10f));
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(Theme.ColMuted, characters ? "点击角色卡切换 500 层底模并保留身上服装" : "点击搭配卡一键换上整套穿搭");
+
+        uint currentJob = _objectTable.LocalPlayer?.ClassJob.RowId ?? 0u;
+        if (!characters)
+        {
+            var allPresets = _config.Presets ?? new List<ModPreset>();
+            int boundCount = allPresets.Count(IsPresetBound);
+
+            ImGui.SameLine(0, Theme.Scale(8f));
+            bool allActive = !_outfitsBoundOnly;
+            if (allActive) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
+            if (ImGui.SmallButton("全部")) _outfitsBoundOnly = false;
+            if (allActive) ImGui.PopStyleColor();
+
+            ImGui.SameLine(0, Theme.Scale(4f));
+            bool boundActive = _outfitsBoundOnly;
+            if (boundActive) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
+            if (ImGui.SmallButton($"已绑定 ({boundCount})")) _outfitsBoundOnly = true;
+            if (boundActive) ImGui.PopStyleColor();
+
+            var resident = _presetService.ResolvePresetForJob(currentJob);
+            ImGui.SameLine(0, Theme.Scale(10f));
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(resident == null ? Theme.ColMuted : Theme.ColCyan, $"常驻：{resident?.Name ?? "无"}");
+
+            ImGui.SameLine(0, Theme.Scale(8f));
+            bool globalPrioActive = _config.GlobalBindingPriority;
+            if (globalPrioActive) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
+            if (ImGui.SmallButton(globalPrioActive ? "全局优先 ●" : "全局优先"))
+            {
+                _presetService.SetGlobalBindingPriority(!globalPrioActive, out var fb);
+                ShowToast(fb);
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("开启后全职业常驻临时压过各职业绑定，不删除原职业标记");
+            if (globalPrioActive) ImGui.PopStyleColor();
+
+            if (resident != null && !_presetService.IsWearingPreset(resident.Id))
+            {
+                ImGui.SameLine(0, Theme.Scale(6f));
+                if (ImGui.SmallButton("还原常驻"))
+                {
+                    _presetService.RestoreBoundOutfitForCurrentJob(out var fb);
+                    ShowToast(fb);
+                }
+            }
+        }
+        else
+        {
+            ImGui.SameLine(0, Theme.Scale(10f));
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Theme.ColMuted, "点击角色卡切换 500 层底模并保留身上服装");
+        }
         ImGui.Spacing();
 
         float availW = Math.Max(Theme.Scale(200f), ImGui.GetContentRegionAvail().X);
@@ -95,18 +151,27 @@ public sealed partial class MinimalWardrobeWindow
         }
         else
         {
-            var presets = _config.Presets.ToList();
-            if (presets.Count == 0)
+            var allPresets = (_config.Presets ?? new List<ModPreset>()).ToList();
+            var visiblePresets = _outfitsBoundOnly
+                ? allPresets.Where(IsPresetBound).ToList()
+                : allPresets;
+
+            if (visiblePresets.Count == 0)
             {
                 ImGui.Spacing();
-                ImGui.TextColored(Theme.ColMuted, "还没有已保存的搭配，在衣橱试穿满意后点击「保存当前搭配」。");
+                ImGui.TextColored(Theme.ColMuted, _outfitsBoundOnly
+                    ? "还没有已绑定的搭配，悬停搭配卡左上角即可一键绑定常驻或职业。"
+                    : "还没有已保存的搭配，在衣橱试穿满意后点击「+ 保存当前搭配」。");
             }
-            for (int i = 0; i < presets.Count; i++)
+
+            var resolvedResident = _presetService.ResolvePresetForJob(currentJob);
+            for (int i = 0; i < visiblePresets.Count; i++)
             {
-                var preset = presets[i];
+                var preset = visiblePresets[i];
                 if (i % cols != 0) ImGui.SameLine(0, gap);
                 ImGui.PushID(preset.Id);
                 ImGui.BeginGroup();
+
                 string? coverPath = null;
                 var firstModDir = preset.EnabledMods.FirstOrDefault()?.ModDir;
                 if (!string.IsNullOrWhiteSpace(firstModDir))
@@ -115,36 +180,552 @@ public sealed partial class MinimalWardrobeWindow
                     if (paths.Count > 0) coverPath = paths[0];
                 }
                 var coverTex = !string.IsNullOrWhiteSpace(coverPath) ? _coverCache.TryGetTexture(coverPath) : null;
+
+                var cardMin = ImGui.GetCursorScreenPos();
+                bool isResident = resolvedResident != null
+                    && string.Equals(resolvedResident.Id, preset.Id, StringComparison.OrdinalIgnoreCase);
+                bool isWearing = _presetService.IsWearingPreset(preset.Id);
+
                 var interaction = ModCardWidget.DrawModCard(new ModCardViewModel
                 {
                     Id = preset.Id,
                     Title = preset.Name,
                     CoverTexture = coverTex,
+                    IsWorn = isResident,
                     PlaceholderSubtext = string.IsNullOrWhiteSpace(preset.Note)
                         ? $"{preset.EnabledMods.Count} 件单品"
                         : preset.Note,
                 }, cardW, cardH);
-                if (interaction.CardClicked)
+                var afterCardPos = ImGui.GetCursorScreenPos();
+
+                bool badgeConsumed = DrawPresetBadges(preset, cardMin, cardW, cardH, isWearing, isResident, interaction.Hovered, afterCardPos);
+                if (interaction.CardClicked && !badgeConsumed)
                 {
                     _presetService.ApplyPreset(preset, out var feedback);
                     ShowToast(feedback);
                 }
+
                 if (ImGui.BeginPopupContextItem($"##preset_ctx_{preset.Id}"))
                 {
+                    if (ImGui.MenuItem("管理职业/职能绑定..."))
+                        _openBindPopoverPresetId = preset.Id;
+                    if (currentJob != 0)
+                    {
+                        var jobName = _index.Jobs?.GetJobName(currentJob) ?? $"职业 {currentJob}";
+                        bool boundCurrent = preset.BoundJobIds?.Contains(currentJob) == true;
+                        if (ImGui.MenuItem(boundCurrent ? $"取消绑定「{jobName}」" : $"绑定当前职业「{jobName}」"))
+                        {
+                            _presetService.ToggleJobBinding(preset, currentJob, out var fb);
+                            ShowToast(fb);
+                        }
+                    }
+                    bool boundAll = _presetService.IsBoundAllJobs(preset);
+                    if (ImGui.MenuItem(boundAll ? "取消全职业常驻" : "设为全职业常驻"))
+                    {
+                        _presetService.ToggleAllJobsBinding(preset, out var fb);
+                        ShowToast(fb);
+                    }
+                    ImGui.Separator();
                     if (ImGui.MenuItem("删除搭配"))
                     {
-                        _config.Presets.RemoveAll(p => p.Id == preset.Id);
+                        _config.Presets?.RemoveAll(p => p.Id == preset.Id);
                         _saveConfig();
                         ShowToast($"已删除搭配「{preset.Name}」");
                     }
                     ImGui.EndPopup();
                 }
+
                 ImGui.EndGroup();
                 ImGui.PopID();
             }
+
+            DrawPresetPopovers();
         }
         ImGui.EndChild();
         ImGui.PopStyleVar();
     }
 
+    private bool IsPresetBound(ModPreset preset)
+        => _presetService.IsBoundAllJobs(preset)
+           || (preset.BoundJobIds?.Count > 0)
+           || (preset.BoundRoleGroups?.Count > 0);
+
+    private bool DrawPresetBadges(
+        ModPreset preset,
+        Vector2 cardMin,
+        float cardW,
+        float cardH,
+        bool isWearing,
+        bool isResident,
+        bool cardHovered,
+        Vector2 afterCardPos)
+    {
+        var dl = ImGui.GetWindowDrawList();
+        bool consumed = false;
+        bool anyBadgeHovered = false;
+
+        bool boundAll = _presetService.IsBoundAllJobs(preset);
+        bool suppressed = _config.GlobalBindingPriority && _presetService.GetPresetBoundToAllJobs() != null;
+
+        var badges = new List<(string Kind, uint JobId, string Role, string Label)>();
+        if (boundAll)
+            badges.Add(("all", 0u, string.Empty, "全职业常驻"));
+        foreach (var r in preset.BoundRoleGroups ?? new List<string>())
+        {
+            if (!string.Equals(r, JobCatalog.AllRoleGroup, StringComparison.OrdinalIgnoreCase))
+                badges.Add(("role", 0u, r, RoleFullName(r)));
+        }
+        foreach (var j in preset.BoundJobIds ?? new List<uint>())
+            badges.Add(("job", j, string.Empty, _index.Jobs?.GetJobName(j) ?? j.ToString()));
+
+        bool hasOverflow = badges.Count > 3;
+        int directCount = hasOverflow ? 2 : badges.Count;
+        int overflowCount = hasOverflow ? badges.Count - 2 : 0;
+        int slotsRendered = directCount + (hasOverflow ? 1 : 0);
+
+        Vector2 startPos = cardMin + Theme.Scale(7f, 7f);
+        float badgeSize = Theme.Scale(20f);
+        float badgeStep = Theme.Scale(22f);
+        float radius = badgeSize * 0.5f;
+        uint darkGlass = Theme.HexToU32(0x141318, 0xCC);
+        uint subtleBorder = Theme.HexToU32(0xFFFFFF, 0x26);
+
+        for (int i = 0; i < directCount; i++)
+        {
+            var b = badges[i];
+            Vector2 p = startPos + new Vector2(badgeStep * i, 0f);
+            Vector2 center = p + new Vector2(radius, radius);
+
+            ImGui.SetCursorScreenPos(p);
+            ImGui.InvisibleButton($"##badge_{preset.Id}_{i}", new Vector2(badgeSize, badgeSize));
+            bool hov = ImGui.IsItemHovered();
+            bool clicked = hov && ImGui.IsItemClicked();
+            anyBadgeHovered |= hov;
+
+            dl.AddCircleFilled(center, radius, darkGlass);
+            dl.AddCircle(center, radius, hov ? Theme.HexToU32(Theme.HexGold, 0xF0) : subtleBorder, 0, 1f);
+
+            bool isSuppressedBadge = suppressed && b.Kind != "all";
+            if (hov && b.Kind != "all")
+            {
+                DrawCenteredIcon(dl, center, FontAwesomeIcon.Times, Theme.HexToU32(Theme.HexGold, 0xFF));
+            }
+            else if (b.Kind == "all")
+            {
+                DrawCenteredIcon(dl, center, FontAwesomeIcon.Star, Theme.HexToU32(Theme.HexGold, 0xFF));
+            }
+            else if (b.Kind == "job")
+            {
+                var tex = _coverCache.TryGetGameIcon(62800u + b.JobId);
+                uint tint = Theme.HexToU32(Theme.HexCyan, isSuppressedBadge ? (byte)0x55 : (byte)0xF0);
+                if (tex != null && tex.TryGetWrap(out var wrap, out _))
+                {
+                    float pad = Theme.Scale(3.5f);
+                    dl.AddImage(wrap.Handle, p + new Vector2(pad, pad), p + new Vector2(badgeSize - pad, badgeSize - pad), Vector2.Zero, Vector2.One, tint);
+                }
+                else
+                {
+                    var abbr = _index.Jobs?.GetAbbreviation(b.JobId) ?? b.JobId.ToString();
+                    DrawCenteredText(dl, center, abbr.Length > 2 ? abbr[..2] : abbr, tint);
+                }
+            }
+            else
+            {
+                uint tint = RoleMorandiColor(b.Role, isSuppressedBadge ? (byte)0x55 : (byte)0xF0);
+                DrawCenteredText(dl, center, RoleMonogram(b.Role), tint);
+            }
+
+            if (hov)
+            {
+                string tip = b.Kind == "all"
+                    ? "全职业常驻 · 点击取消"
+                    : isSuppressedBadge
+                        ? $"{b.Label}（已被全局优先暂时压制）· 点击取消"
+                        : $"{b.Label} · 点击取消绑定";
+                ImGui.SetTooltip(tip);
+            }
+
+            if (clicked)
+            {
+                if (b.Kind == "all")
+                {
+                    _presetService.ToggleAllJobsBinding(preset, out var fb);
+                    ShowToast(fb);
+                }
+                else if (b.Kind == "job")
+                {
+                    _presetService.ToggleJobBinding(preset, b.JobId, out var fb);
+                    ShowToast(fb);
+                }
+                else
+                {
+                    _presetService.ToggleRoleBinding(preset, b.Role, out var fb);
+                    ShowToast(fb);
+                }
+                consumed = true;
+            }
+        }
+
+        if (hasOverflow)
+        {
+            Vector2 p = startPos + new Vector2(badgeStep * directCount, 0f);
+            Vector2 center = p + new Vector2(radius, radius);
+            ImGui.SetCursorScreenPos(p);
+            ImGui.InvisibleButton($"##overflow_{preset.Id}", new Vector2(badgeSize, badgeSize));
+            bool hov = ImGui.IsItemHovered();
+            anyBadgeHovered |= hov;
+
+            dl.AddCircleFilled(center, radius, darkGlass);
+            dl.AddCircle(center, radius, hov ? Theme.HexToU32(Theme.HexGold, 0xF0) : subtleBorder, 0, 1f);
+            DrawCenteredText(dl, center, $"+{overflowCount}", Theme.HexToU32(Theme.HexCyan, 0xFF));
+
+            if (hov) ImGui.SetTooltip($"还有 {overflowCount} 个职业/职能绑定 · 点击管理");
+            if (hov && ImGui.IsItemClicked())
+            {
+                _openBindPopoverPresetId = preset.Id;
+                consumed = true;
+            }
+        }
+
+        // 悬停卡片或徽章时显示 ☆（未设为全局常驻）与 +（多选面板）
+        if (cardHovered || anyBadgeHovered)
+        {
+            int nextSlot = slotsRendered;
+            if (!boundAll)
+            {
+                Vector2 p = startPos + new Vector2(badgeStep * nextSlot, 0f);
+                if (DrawCircleIconButton(dl, p, badgeSize, $"##star_{preset.Id}", FontAwesomeIcon.Star, Theme.HexToU32(Theme.HexGold, 0x80), "设为全职业常驻", out bool starHov))
+                {
+                    _presetService.ToggleAllJobsBinding(preset, out var fb);
+                    ShowToast(fb);
+                    consumed = true;
+                }
+                anyBadgeHovered |= starHov;
+                nextSlot++;
+            }
+
+            Vector2 plusPos = startPos + new Vector2(badgeStep * nextSlot, 0f);
+            if (DrawCircleIconButton(dl, plusPos, badgeSize, $"##plus_{preset.Id}", FontAwesomeIcon.Plus, Theme.HexToU32(Theme.HexCyan, 0xD0), "管理职业/职能绑定", out bool plusHov))
+            {
+                _openBindPopoverPresetId = preset.Id;
+                consumed = true;
+            }
+            anyBadgeHovered |= plusHov;
+        }
+
+        // 试穿中标记（仅当当前穿着此搭配，但此搭配不是当前职业的常驻搭配）
+        if (isWearing && !isResident)
+        {
+            var pillText = "试穿中";
+            var textSz = ImGui.CalcTextSize(pillText);
+            float pillW = textSz.X + Theme.Scale(12f);
+            float pillH = Theme.Scale(18f);
+            Vector2 p = cardMin + new Vector2(cardW - pillW - Theme.Scale(7f), cardH - pillH - Theme.Scale(34f));
+            dl.AddRectFilled(p, p + new Vector2(pillW, pillH), darkGlass, Theme.Scale(9f));
+            dl.AddRect(p, p + new Vector2(pillW, pillH), subtleBorder, Theme.Scale(9f));
+            dl.AddText(p + new Vector2((pillW - textSz.X) * 0.5f, (pillH - textSz.Y) * 0.5f), Theme.HexToU32(Theme.HexCyan, 0xE8), pillText);
+        }
+
+        // 右上角微调小圆点（仅当正在穿此搭配且在 Gla/Pen 里做过染色或变体改动）
+        if (isWearing && _presetService.HasActivePresetTweak)
+        {
+            Vector2 p = cardMin + new Vector2(cardW - Theme.Scale(25f), Theme.Scale(7f));
+            Vector2 center = p + new Vector2(radius, radius);
+            ImGui.SetCursorScreenPos(p);
+            ImGui.InvisibleButton($"##tweak_{preset.Id}", new Vector2(badgeSize, badgeSize));
+            bool hov = ImGui.IsItemHovered();
+
+            dl.AddCircleFilled(center, Theme.Scale(hov ? 8.5f : 7f), Theme.HexToU32(Theme.HexGold, hov ? (byte)0x55 : (byte)0x30));
+            dl.AddCircleFilled(center, Theme.Scale(4f), Theme.HexToU32(Theme.HexGold, 0xFF));
+
+            if (hov) ImGui.SetTooltip("相对此搭配有染色或变体改动，点击存回或还原");
+            if (hov && ImGui.IsItemClicked())
+            {
+                _openTweakPopoverPresetId = preset.Id;
+                consumed = true;
+            }
+        }
+
+        ImGui.SetCursorScreenPos(afterCardPos);
+        return consumed;
+    }
+
+    private static bool DrawCircleIconButton(
+        ImDrawListPtr dl,
+        Vector2 p,
+        float size,
+        string id,
+        FontAwesomeIcon icon,
+        uint iconColor,
+        string tooltip,
+        out bool hovered)
+    {
+        float radius = size * 0.5f;
+        Vector2 center = p + new Vector2(radius, radius);
+
+        ImGui.SetCursorScreenPos(p);
+        ImGui.InvisibleButton(id, new Vector2(size, size));
+        hovered = ImGui.IsItemHovered();
+        bool clicked = hovered && ImGui.IsItemClicked();
+
+        dl.AddCircleFilled(center, radius, Theme.HexToU32(0x141318, hovered ? (byte)0xE0 : (byte)0xA8));
+        dl.AddCircle(center, radius, hovered ? Theme.HexToU32(Theme.HexGold, 0xE8) : Theme.HexToU32(0xFFFFFF, 0x26), 0, 1f);
+        DrawCenteredIcon(dl, center, icon, hovered ? Theme.HexToU32(Theme.HexGold, 0xFF) : iconColor);
+
+        if (hovered) ImGui.SetTooltip(tooltip);
+        return clicked;
+    }
+
+    private static void DrawCenteredIcon(ImDrawListPtr dl, Vector2 center, FontAwesomeIcon icon, uint color)
+    {
+        ImGui.PushFont(UiBuilder.IconFont);
+        var s = icon.ToIconString();
+        var sz = ImGui.CalcTextSize(s);
+        dl.AddText(center - sz * 0.5f, color, s);
+        ImGui.PopFont();
+    }
+
+    private static void DrawCenteredText(ImDrawListPtr dl, Vector2 center, string text, uint color)
+    {
+        var sz = ImGui.CalcTextSize(text);
+        dl.AddText(center - sz * 0.5f, color, text);
+    }
+
+    private static string RoleMonogram(string role) => role switch
+    {
+        "Tank" => "坦",
+        "Healer" => "治",
+        "Melee" => "近",
+        "Ranged" => "远",
+        "Caster" => "法",
+        "Crafter" => "产",
+        "Gatherer" => "采",
+        _ => "?",
+    };
+
+    private static string RoleFullName(string role) => role switch
+    {
+        "Tank" => "防护职业",
+        "Healer" => "治疗职业",
+        "Melee" => "近战输出",
+        "Ranged" => "远程物理",
+        "Caster" => "远程魔法",
+        "Crafter" => "能工巧匠",
+        "Gatherer" => "大地使者",
+        _ => role,
+    };
+
+    private static uint RoleMorandiColor(string role, byte alpha) => role switch
+    {
+        "Tank" => Theme.HexToU32(0x7EA4C8, alpha),
+        "Healer" => Theme.HexToU32(0x88B89A, alpha),
+        "Melee" => Theme.HexToU32(0xC98484, alpha),
+        "Ranged" => Theme.HexToU32(0xC9987A, alpha),
+        "Caster" => Theme.HexToU32(0xA68EC9, alpha),
+        "Crafter" => Theme.HexToU32(0xC4B084, alpha),
+        "Gatherer" => Theme.HexToU32(0x9BB084, alpha),
+        _ => Theme.HexToU32(Theme.HexCyan, alpha),
+    };
+
+    private void DrawPresetPopovers()
+    {
+        if (_openBindPopoverPresetId != null)
+        {
+            _activeBindPopoverPresetId = _openBindPopoverPresetId;
+            _openBindPopoverPresetId = null;
+            ImGui.OpenPopup("##bind_pop");
+        }
+
+        if (ImGui.BeginPopup("##bind_pop"))
+        {
+            var target = (_config.Presets ?? new List<ModPreset>())
+                .FirstOrDefault(p => string.Equals(p.Id, _activeBindPopoverPresetId, StringComparison.OrdinalIgnoreCase));
+            if (target != null)
+            {
+                ImGui.TextColored(Theme.ColCyan, target.Name);
+                ImGui.SameLine(0, Theme.Scale(10f));
+                bool isAll = _presetService.IsBoundAllJobs(target);
+                if (isAll) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
+                if (ImGui.SmallButton(isAll ? "★ 全局常驻" : "设为全局常驻"))
+                {
+                    _presetService.ToggleAllJobsBinding(target, out var fb);
+                    ShowToast(fb);
+                }
+                if (isAll) ImGui.PopStyleColor();
+
+                ImGui.SameLine(0, Theme.Scale(6f));
+                if (ImGui.SmallButton("清空绑定"))
+                {
+                    _presetService.SetPresetBindings(target, new List<uint>(), new List<string>(), out var fb);
+                    ShowToast(fb);
+                }
+                ImGui.Separator();
+                ImGui.Spacing();
+
+                // 4 行极简多选矩阵：行首职能总开关 + 单色职业剪影
+                // 第 1 行：坦 + 治
+                DrawRoleAndJobGroup(target, "Tank", new uint[] { 19, 21, 32, 37 });
+                ImGui.SameLine(0, Theme.Scale(10f));
+                DrawRoleAndJobGroup(target, "Healer", new uint[] { 24, 28, 33, 40 });
+
+                // 第 2 行：近战
+                DrawRoleAndJobGroup(target, "Melee", new uint[] { 20, 22, 30, 34, 39, 41 });
+
+                // 第 3 行：远敏 + 法系
+                DrawRoleAndJobGroup(target, "Ranged", new uint[] { 23, 31, 38 });
+                ImGui.SameLine(0, Theme.Scale(10f));
+                DrawRoleAndJobGroup(target, "Caster", new uint[] { 25, 27, 35, 42, 36 });
+
+                // 第 4 行：生产 + 采集
+                DrawRoleAndJobGroup(target, "Crafter", new uint[] { 8, 9, 10, 11, 12, 13, 14, 15 });
+                ImGui.SameLine(0, Theme.Scale(10f));
+                DrawRoleAndJobGroup(target, "Gatherer", new uint[] { 16, 17, 18 });
+            }
+            ImGui.EndPopup();
+        }
+
+        if (_openTweakPopoverPresetId != null)
+        {
+            _activeTweakPopoverPresetId = _openTweakPopoverPresetId;
+            _openTweakPopoverPresetId = null;
+            ImGui.OpenPopup("##tweak_pop");
+        }
+
+        if (ImGui.BeginPopup("##tweak_pop"))
+        {
+            var target = (_config.Presets ?? new List<ModPreset>())
+                .FirstOrDefault(p => string.Equals(p.Id, _activeTweakPopoverPresetId, StringComparison.OrdinalIgnoreCase));
+            if (target != null)
+            {
+                ImGui.TextColored(Theme.ColMuted, $"「{target.Name}」有未保存的微调");
+                ImGui.Spacing();
+                if (ImGui.Button("覆写保存到此搭配", Theme.Scale(170f, 0f)))
+                {
+                    _presetService.OverwritePresetFromCurrent(target, out var fb);
+                    ShowToast(fb);
+                    ImGui.CloseCurrentPopup();
+                }
+                if (ImGui.Button("丢弃改动并还原原版", Theme.Scale(170f, 0f)))
+                {
+                    _presetService.RevertActivePresetTweaks(out var fb);
+                    ShowToast(fb);
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+            ImGui.EndPopup();
+        }
+    }
+
+    private void DrawRoleAndJobGroup(ModPreset preset, string role, uint[] jobs)
+    {
+        ImGui.BeginGroup();
+        ImGui.PushID(role);
+        DrawRoleToggleCell(preset, role);
+        foreach (var j in jobs)
+        {
+            ImGui.SameLine(0, Theme.Scale(3f));
+            DrawJobToggleCell(preset, j);
+        }
+        ImGui.PopID();
+        ImGui.EndGroup();
+    }
+
+    private void DrawRoleToggleCell(ModPreset preset, string role)
+    {
+        float size = Theme.Scale(24f);
+        var p = ImGui.GetCursorScreenPos();
+        var dl = ImGui.GetWindowDrawList();
+        bool boundHere = preset.BoundRoleGroups?.Any(g => string.Equals(g, role, StringComparison.OrdinalIgnoreCase)) == true;
+        var owner = !boundHere ? _presetService.GetPresetBoundToRole(role) : null;
+
+        ImGui.InvisibleButton($"##role_{role}", new Vector2(size, size));
+        bool hov = ImGui.IsItemHovered();
+        bool clicked = hov && ImGui.IsItemClicked();
+
+        uint bg = boundHere
+            ? Theme.HexToU32(Theme.HexCyanSoft, 0xF0)
+            : hov ? Theme.HexToU32(Theme.HexCyanHover, 0xD0) : Theme.HexToU32(0x1E1D24, 0xCC);
+        uint border = boundHere
+            ? Theme.HexToU32(Theme.HexGold, 0xFF)
+            : hov ? Theme.HexToU32(Theme.HexCyan, 0xB0) : Theme.HexToU32(0xFFFFFF, 0x20);
+        dl.AddRectFilled(p, p + new Vector2(size, size), bg, Theme.Scale(5f));
+        dl.AddRect(p, p + new Vector2(size, size), border, Theme.Scale(5f));
+        DrawCenteredText(dl, p + new Vector2(size * 0.5f, size * 0.5f), RoleMonogram(role), RoleMorandiColor(role, boundHere ? (byte)0xFF : (byte)0xCC));
+
+        if (owner != null)
+            dl.AddCircleFilled(p + new Vector2(size - Theme.Scale(4f), Theme.Scale(4f)), Theme.Scale(2.5f), Theme.HexToU32(Theme.HexGold, 0xE0));
+
+        if (hov)
+        {
+            var name = RoleFullName(role);
+            ImGui.SetTooltip(boundHere
+                ? $"{name} · 点击取消绑定"
+                : owner != null
+                    ? $"{name}（当前绑在「{owner.Name}」，点击迁移至此）"
+                    : $"{name} · 点击绑定整组职能");
+        }
+
+        if (clicked)
+        {
+            _presetService.ToggleRoleBinding(preset, role, out var fb);
+            ShowToast(fb);
+        }
+    }
+
+    private void DrawJobToggleCell(ModPreset preset, uint jobId)
+    {
+        float size = Theme.Scale(24f);
+        var p = ImGui.GetCursorScreenPos();
+        var dl = ImGui.GetWindowDrawList();
+        bool boundHere = preset.BoundJobIds?.Contains(jobId) == true;
+        var owner = !boundHere ? _presetService.GetPresetBoundToJob(jobId) : null;
+
+        ImGui.InvisibleButton($"##job_{jobId}", new Vector2(size, size));
+        bool hov = ImGui.IsItemHovered();
+        bool clicked = hov && ImGui.IsItemClicked();
+
+        uint bg = boundHere
+            ? Theme.HexToU32(Theme.HexCyanSoft, 0xF0)
+            : hov ? Theme.HexToU32(Theme.HexCyanHover, 0xD0) : Theme.HexToU32(0x18171D, 0xAA);
+        uint border = boundHere
+            ? Theme.HexToU32(Theme.HexGold, 0xFF)
+            : hov ? Theme.HexToU32(Theme.HexCyan, 0x90) : Theme.HexToU32(0xFFFFFF, 0x16);
+        dl.AddRectFilled(p, p + new Vector2(size, size), bg, Theme.Scale(5f));
+        dl.AddRect(p, p + new Vector2(size, size), border, Theme.Scale(5f));
+
+        uint tint = boundHere
+            ? Theme.HexToU32(Theme.HexGold, 0xFF)
+            : hov ? Theme.HexToU32(Theme.HexCyan, 0xE8) : Theme.HexToU32(Theme.HexMuted, 0xC0);
+
+        var tex = _coverCache.TryGetGameIcon(62800u + jobId);
+        if (tex != null && tex.TryGetWrap(out var wrap, out _))
+        {
+            float pad = Theme.Scale(3.5f);
+            dl.AddImage(wrap.Handle, p + new Vector2(pad, pad), p + new Vector2(size - pad, size - pad), Vector2.Zero, Vector2.One, tint);
+        }
+        else
+        {
+            var abbr = _index.Jobs?.GetAbbreviation(jobId) ?? jobId.ToString();
+            DrawCenteredText(dl, p + new Vector2(size * 0.5f, size * 0.5f), abbr.Length > 2 ? abbr[..2] : abbr, tint);
+        }
+
+        if (owner != null)
+            dl.AddCircleFilled(p + new Vector2(size - Theme.Scale(4f), Theme.Scale(4f)), Theme.Scale(2.5f), Theme.HexToU32(Theme.HexGold, 0xE0));
+
+        if (hov)
+        {
+            var name = _index.Jobs?.GetJobName(jobId) ?? $"职业 {jobId}";
+            ImGui.SetTooltip(boundHere
+                ? $"{name} · 点击取消绑定"
+                : owner != null
+                    ? $"{name}（当前绑在「{owner.Name}」，点击迁移至此）"
+                    : $"{name} · 点击绑定");
+        }
+
+        if (clicked)
+        {
+            _presetService.ToggleJobBinding(preset, jobId, out var fb);
+            ShowToast(fb);
+        }
+    }
 }

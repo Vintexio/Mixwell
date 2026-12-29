@@ -18,11 +18,12 @@ namespace ModAtlas.Services;
 /// <summary>
 /// Glamourer IPC 适配层（直接使用 Glamourer.Api.IpcSubscribers，100% 匹配本机 Glamourer SP 1.7.1.6）。
 /// </summary>
-public sealed class GlamourerAdapter : IAppearanceAdapter
+public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
 {
     private const uint LockKey = 0;
 
     private readonly IPluginLog _log;
+    private readonly IDalamudPluginInterface _pi;
     private readonly ApiVersion _apiVersion;
     private readonly GetStateBase64 _getStateBase64;
     private readonly GetState _getState;
@@ -37,6 +38,7 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
     private bool _isAvailable;
     private DateTime _lastProbeUtc = DateTime.MinValue;
     private bool _probeFailureLogged;
+    private readonly List<IDisposable> _stateSubscriptions = new();
 
     public bool IsAvailable
     {
@@ -54,6 +56,7 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
     public GlamourerAdapter(IDalamudPluginInterface pi, IPluginLog log)
     {
         _log = log;
+        _pi = pi;
 
         _apiVersion = new ApiVersion(pi);
         _getStateBase64 = new GetStateBase64(pi);
@@ -96,6 +99,17 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
                 _log.Warning($"[Mixwell] Glamourer IPC 暂未就绪（将自动重连）：{ex.Message}");
             }
         }
+    }
+
+    /// <summary>订阅 Glamourer 状态变化。事件参数为对象指针，空指针代表本地玩家事件。</summary>
+    public void SubscribePlayerStateChanged(Action<nint> callback)
+    {
+        if (callback == null) return;
+        try
+        {
+            _stateSubscriptions.Add(StateChanged.Subscriber(_pi, ptr => callback(ptr)));
+        }
+        catch (Exception ex) { _log.Debug($"[Mixwell] Glamourer StateChanged 订阅不可用：{ex.Message}"); }
     }
 
     public string? CapturePlayerStateBase64()
@@ -1137,5 +1151,7 @@ public sealed class GlamourerAdapter : IAppearanceAdapter
 
     public void Dispose()
     {
+        foreach (var sub in _stateSubscriptions) sub.Dispose();
+        _stateSubscriptions.Clear();
     }
 }

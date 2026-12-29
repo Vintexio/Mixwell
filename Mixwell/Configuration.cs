@@ -197,6 +197,7 @@ public class Configuration : IPluginConfiguration
     public List<uint> WeaponJobFilterOrder { get; set; } = new();
 
     public bool AutoApplyOnJobChange { get; set; } = true;
+    public bool GlobalBindingPriority { get; set; } = false;
     public bool AutoCaptureMissingCoverOnPreview { get; set; } = false;
     public bool AutoHideGameHudOnCapture { get; set; } = true;
     /// <summary>连拍单件（头部/上衣/手部/下装/脚部/饰品/发型）时临时隐藏无关部位，避免原穿搭遮挡。</summary>

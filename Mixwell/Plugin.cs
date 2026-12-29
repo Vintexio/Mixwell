@@ -241,8 +241,17 @@ public sealed class Plugin : IDalamudPlugin
         {
             penAdapter.SubscribePostEnabledDraw(DrawPenumbraQuickIncludeButton);
             penAdapter.SubscribeModSettingChanged((colId, modDir) =>
-                _wardrobe.SyncTemporaryModFromCollectionSettings(colId, modDir));
+            {
+                _wardrobe.SyncTemporaryModFromCollectionSettings(colId, modDir);
+                if (_presetService.ActivePresetId != null && !_presetService.IsApplying && !_wardrobe.IsApplying && !_wardrobe.IsPenumbraTryOnActive)
+                    _presetService.MarkActivePresetTweaked();
+            });
         }
+        if (_appearance is GlamourerAdapter glamourerAdapter) glamourerAdapter.SubscribePlayerStateChanged(actorAddr =>
+        {
+            if (objectTable.LocalPlayer is { } lp && actorAddr == lp.Address && _presetService.ActivePresetId != null && !_presetService.IsApplying && !_wardrobe.IsApplying && !_wardrobe.IsPenumbraTryOnActive)
+                _presetService.MarkActivePresetTweaked();
+        });
 
         _pi.UiBuilder.Draw += _windowSystem.Draw;
         _pi.UiBuilder.OpenMainUi += ToggleMainWindow;
@@ -528,7 +537,7 @@ public sealed class Plugin : IDalamudPlugin
         _coverCache.Dispose();
         _previewCache.Dispose();
         _indexService.Dispose();
-        _appearance.Dispose();
+        (_appearance as IDisposable)?.Dispose();
         _modSource.Dispose();
     }
 }

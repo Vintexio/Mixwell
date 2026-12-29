@@ -30,6 +30,7 @@ public sealed class ModCoverCache : IDisposable
 
     private readonly ITextureProvider _textureProvider;
     private readonly Dictionary<string, CacheEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<uint, ISharedImmediateTexture> _gameIcons = new();
     private ulong _frameCounter;
     private int _requestsThisFrame;
 
@@ -103,6 +104,19 @@ public sealed class ModCoverCache : IDisposable
         }
     }
 
+    public ISharedImmediateTexture? TryGetGameIcon(uint iconId)
+    {
+        if (iconId == 0) return null;
+        if (_gameIcons.TryGetValue(iconId, out var cached)) return cached;
+        try
+        {
+            var shared = _textureProvider.GetFromGameIcon(new GameIconLookup(iconId));
+            _gameIcons[iconId] = shared;
+            return shared;
+        }
+        catch { return null; }
+    }
+
     /// <summary>
     /// 抓拍新封面覆盖磁盘后立刻失效缓存，下一帧重新异步加载。
     /// </summary>
@@ -140,5 +154,6 @@ public sealed class ModCoverCache : IDisposable
     public void Dispose()
     {
         _entries.Clear();
+        _gameIcons.Clear();
     }
 }

@@ -57,6 +57,7 @@ public sealed class PresetService : IDisposable
 
     public string? ActivePresetId => _activePresetId;
     public bool HasActiveOutfit => _activePresetId != null;
+    public bool HasActivePresetTweak { get; private set; }
     public bool HasOriginalBackup => !string.IsNullOrWhiteSpace(_originalGlamourerBase64);
     private int _temporaryOutfitDepth;
 
@@ -732,6 +733,7 @@ public sealed class PresetService : IDisposable
         _indexService.RefreshLivePenumbraStatesAndConflicts();
 
         _activePresetId = preset.Id;
+        HasActivePresetTweak = false;
         _pendingApplyBase64 = preset.GlamourerStateBase64;
         _pendingApplyAtUtc = DateTime.UtcNow.AddMilliseconds(GlamourerReapplyDelayMs);
         _pendingIncludeWeapon = includeWeaponOverride ?? preset.IncludeWeapon;
@@ -814,6 +816,7 @@ public sealed class PresetService : IDisposable
             _pendingRestoreAtUtc = DateTime.UtcNow.AddMilliseconds(GlamourerReapplyDelayMs);
         }
         _activePresetId = null;
+        HasActivePresetTweak = false;
         _originalGlamourerBase64 = null;
         _originalMods.Clear();
         _simpleHeels?.ClearOwnedOverride();
@@ -855,6 +858,7 @@ public sealed class PresetService : IDisposable
         _originalMods.Clear();
         _originalGlamourerBase64 = null;
         _activePresetId = null;
+        HasActivePresetTweak = false;
         _simpleHeels?.ClearOwnedOverride();
         _indexService.RefreshLivePenumbraStatesAndConflicts();
         _log.Information("[Mixwell] [衣橱] 已还原原穿搭并把会话交还给散件试穿");
@@ -932,6 +936,76 @@ public sealed class PresetService : IDisposable
         if (invalidRoles.Count > 0) feedback += $" 已忽略无效职能组：{string.Join("/", invalidRoles.Distinct(StringComparer.OrdinalIgnoreCase))}。";
         Notify(feedback, invalidRoles.Count > 0);
         return true;
+    }
+
+    public void MarkActivePresetTweaked()
+    {
+        if (_activePresetId != null && !IsApplying && _pendingApplyBase64 == null && _pendingRestoreBase64 == null)
+            HasActivePresetTweak = true;
+    }
+
+    public bool IsBoundAllJobs(ModPreset preset) => preset?.BoundRoleGroups?.Any(g => string.Equals(g, JobCatalog.AllRoleGroup, StringComparison.OrdinalIgnoreCase)) == true;
+    public ModPreset? GetPresetBoundToAllJobs() => (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(IsBoundAllJobs);
+    public ModPreset? GetPresetBoundToJob(uint jobId) => (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(p => p?.BoundJobIds?.Contains(jobId) == true);
+    public ModPreset? GetPresetBoundToRole(string roleGroup) => (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(p => p?.BoundRoleGroups?.Any(g => string.Equals(g, roleGroup, StringComparison.OrdinalIgnoreCase)) == true);
+
+    public bool ToggleAllJobsBinding(ModPreset preset, out string feedback)
+    {
+        var jobs = preset.BoundJobIds ?? new List<uint>();
+        var roles = preset.BoundRoleGroups ?? new List<string>();
+        bool enable = !IsBoundAllJobs(preset);
+        if (enable) roles.Add(JobCatalog.AllRoleGroup); else roles.RemoveAll(g => string.Equals(g, JobCatalog.AllRoleGroup, StringComparison.OrdinalIgnoreCase));
+        var ok = SetPresetBindings(preset, jobs, roles, out feedback);
+        if (ok && enable && !IsWearingPreset(preset.Id)) ApplyPreset(preset, out _);
+        return ok;
+    }
+
+    public bool ToggleJobBinding(ModPreset preset, uint jobId, out string feedback)
+    {
+        var jobs = new HashSet<uint>(preset.BoundJobIds ?? new List<uint>());
+        if (!jobs.Add(jobId)) jobs.Remove(jobId);
+        return SetPresetBindings(preset, jobs, preset.BoundRoleGroups ?? new List<string>(), out feedback);
+    }
+
+    public bool ToggleRoleBinding(ModPreset preset, string roleGroup, out string feedback)
+    {
+        var roles = new HashSet<string>(preset.BoundRoleGroups ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+        if (!roles.Remove(roleGroup)) roles.Add(roleGroup);
+        return SetPresetBindings(preset, preset.BoundJobIds ?? new List<uint>(), roles, out feedback);
+    }
+
+    public bool RestoreBoundOutfitForCurrentJob(out string feedback)
+    {
+        var job = _objectTable?.LocalPlayer?.ClassJob.RowId ?? 0;
+        var preset = ResolvePresetForJob(job);
+        if (preset == null) { feedback = "当前职业没有绑定的常驻搭配。"; return false; }
+        return ApplyPreset(preset, out feedback);
+    }
+
+    public bool OverwritePresetFromCurrent(ModPreset preset, out string feedback)
+    {
+        if (preset == null) { feedback = "找不到这套搭配。"; return false; }
+        var state = _appearance.CapturePlayerStateBase64();
+        if (string.IsNullOrWhiteSpace(state)) { feedback = "没能读取当前外观。"; return false; }
+        var col = _indexService.CurrentCollectionId;
+        if (col == Guid.Empty) { feedback = "Penumbra 未连接。"; return false; }
+        preset.GlamourerStateBase64 = state;
+        preset.CollectionName = _indexService.CurrentCollectionName;
+        preset.EnabledMods.Clear();
+        foreach (var mod in _indexService.GetSnapshot())
+        {
+            if (!mod.IsEnabled || !IsOutfitMod(mod)) continue;
+            if (_modSource.TryGetModSettings(col, mod.DirectoryName, out var en, out var pr, out var settings) && en)
+                preset.EnabledMods.Add(new PresetModState { ModDir = mod.DirectoryName, DisplayName = mod.DisplayName, Enabled = en, Priority = pr, Settings = CloneSettings(settings) });
+        }
+        _saveConfig(); HasActivePresetTweak = false; feedback = $"已用当前穿搭覆盖「{preset.Name}」。"; Notify(feedback, false); return true;
+    }
+
+    public bool RevertActivePresetTweaks(out string feedback)
+    {
+        var preset = _config.Presets?.FirstOrDefault(p => string.Equals(p.Id, _activePresetId, StringComparison.OrdinalIgnoreCase));
+        if (preset == null) { feedback = "当前没有可还原的搭配改动。"; return false; }
+        var ok = ApplyPreset(preset, out feedback); if (ok) HasActivePresetTweak = false; return ok;
     }
 
     /// <summary>更新套装备注与「同时保存武器」标记（用于编辑备注、增强保存弹窗的二次确认）。</summary>
@@ -1078,7 +1152,9 @@ public sealed class PresetService : IDisposable
         if (_lastObservedJobId == 0)
         {
             _lastObservedJobId = currentJob;
-            _log.Information($"[Mixwell] [衣橱] 登录记录当前职业 RowId={currentJob}，本次不自动换装。");
+            if (_config.AutoApplyOnJobChange && ResolvePresetForJob(currentJob) != null)
+            { _pendingJobSwitchId = currentJob; _pendingJobSwitchAtUtc = now.AddMilliseconds(1200); }
+            _log.Information($"[Mixwell] [衣橱] 登录记录当前职业 RowId={currentJob}。");
             return;
         }
 
@@ -1105,6 +1181,13 @@ public sealed class PresetService : IDisposable
         var matched = ResolvePresetForJob(jobId);
         if (matched != null)
         {
+            if (IsWearingPreset(matched.Id))
+            {
+                if (!HasActivePresetTweak)
+                    _appearance.ApplyPlayerStateBase64Partial(matched.GlamourerStateBase64, matched.IncludeWeapon, 0);
+                AfterAutoPresetApplied?.Invoke(jobId);
+                return;
+            }
             var applied = ApplyPreset(matched, out var feedback);
             if (!applied)
             {
@@ -1122,6 +1205,11 @@ public sealed class PresetService : IDisposable
     {
         if (jobId == 0) return null;
         var presets = _config.Presets ?? new List<ModPreset>();
+        if (_config.GlobalBindingPriority)
+        {
+            var global = presets.FirstOrDefault(IsBoundAllJobs);
+            if (global != null) return global;
+        }
         foreach (var preset in presets)
         {
             if (preset?.BoundJobIds != null && preset.BoundJobIds.Contains(jobId)) return preset;
@@ -1141,6 +1229,20 @@ public sealed class PresetService : IDisposable
             if (preset?.BoundRoleGroups != null && preset.BoundRoleGroups.Any(g => string.Equals(g, JobCatalog.AllRoleGroup, StringComparison.OrdinalIgnoreCase))) return preset;
         }
         return null;
+    }
+
+    public bool SetGlobalBindingPriority(bool enabled, out string feedback)
+    {
+        _config.GlobalBindingPriority = enabled;
+        _saveConfig();
+        var job = _objectTable?.LocalPlayer?.ClassJob.RowId ?? 0;
+        var preset = ResolvePresetForJob(job);
+        if (preset != null && !IsWearingPreset(preset.Id))
+            ApplyPreset(preset, out feedback);
+        else
+            feedback = enabled ? "已启用全局常驻优先。" : "已关闭全局常驻优先。";
+        Notify(feedback, false);
+        return true;
     }
 
     private float? CaptureCurrentHeelOffset()

@@ -148,6 +148,9 @@ public sealed partial class MinimalWardrobeWindow : Window
     private readonly HashSet<string> _saveCardBoundMods = new(StringComparer.OrdinalIgnoreCase);
     private string _mergeName = string.Empty;
     private bool _mergeHideOriginals = true;
+    private bool _outfitsBoundOnly;
+    private string? _openBindPopoverPresetId;
+    private string? _openTweakPopoverPresetId;
 
     private string? _optionsModDir;
     private string _toastText = string.Empty;

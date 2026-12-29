@@ -102,6 +102,7 @@ public sealed partial class WardrobeSlotService : IDisposable
 
     /// <summary>同步应用或等待 450ms 补穿期间都为 true，动态提权必须让路。</summary>
     public bool IsApplying => _sessionDepth > 0 || _pendingReapply != PendingReapply.None;
+    public bool IsPenumbraTryOnActive => !string.IsNullOrWhiteSpace(_penumbraUnlockedModDir);
 
     public IReadOnlyList<WardrobeHistoryEntry> History => _history;
     public IReadOnlyDictionary<WardrobeApplyScope, string> ActiveTemporaryMods => _activeTempMods;
