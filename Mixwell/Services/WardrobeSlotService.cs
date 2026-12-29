@@ -707,7 +707,7 @@ public sealed partial class WardrobeSlotService : IDisposable
     /// <summary>严格的 scope→装备槽白名单：scope 不允许的槽位即使出现在 VanillaItems 中也绝不交给 Glamourer。</summary>
     public static bool IsEquipmentSlotAllowed(WardrobeApplyScope scope, byte equipSlotCategory) => scope switch
     {
-        WardrobeApplyScope.OutfitSet => equipSlotCategory is 1 or 2 or 3 or 4 or 5 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14,
+        WardrobeApplyScope.OutfitSet => equipSlotCategory is 3 or 4 or 5 or 7 or 8 or 9 or 10 or 11 or 12,
         WardrobeApplyScope.Head => equipSlotCategory == 3,
         WardrobeApplyScope.Body => equipSlotCategory == 4,
         WardrobeApplyScope.Hands => equipSlotCategory == 5,

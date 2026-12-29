@@ -30,7 +30,6 @@ public sealed class MinimalWardrobeWindow : Window
         ("hands", "手部", WardrobeApplyScope.Hands, FontAwesomeIcon.HandPaper),
         ("acc", "饰品", WardrobeApplyScope.Accessories, FontAwesomeIcon.Gem),
         ("hair", "发型", WardrobeApplyScope.Hair, FontAwesomeIcon.Cut),
-        ("weapon", "武器", WardrobeApplyScope.Weapon, FontAwesomeIcon.ShieldAlt),
     };
 
     private static readonly Dictionary<string, (string Name, string[] Keywords)[]> BuiltInSubCategories = new()
@@ -340,46 +339,9 @@ public sealed class MinimalWardrobeWindow : Window
         float curX = winPos.X + padX;
 
         // 角色卡下拉
-        var activeCard = _config.CharacterCards.FirstOrDefault(c => string.Equals(c.Id, _config.ActiveCharacterCardId, StringComparison.OrdinalIgnoreCase));
-        string cardLabel = activeCard != null
-            ? $"{activeCard.Name} · {(string.IsNullOrWhiteSpace(activeCard.RaceDisplayName) ? "角色卡" : activeCard.RaceDisplayName)}"
-            : "Mixwell 试衣间";
-
         float comboW = Theme.Scale(isCompactWidth ? 136f : 168f);
         ImGui.SetCursorScreenPos(new Vector2(curX, ctrlY + Theme.Scale(1f)));
-        ImGui.SetNextItemWidth(comboW);
-        if (ImGui.BeginCombo("##CharCardCombo", cardLabel))
-        {
-            foreach (var card in _config.CharacterCards)
-            {
-                bool isSel = activeCard != null && card.Id == activeCard.Id;
-                var label = string.IsNullOrWhiteSpace(card.RaceDisplayName) ? card.Name : $"{card.Name} · {card.RaceDisplayName}";
-                if (ImGui.Selectable($"{label}##card_{card.Id}", isSel))
-                {
-                    _config.ActiveCharacterCardId = card.Id;
-                    _saveConfig();
-                    if (!string.IsNullOrWhiteSpace(card.CustomizeJson))
-                        _appearance.ApplyCustomizeJson(card.CustomizeJson, card.IncludeHair);
-                    _wardrobe.ApplyCharacterCardBaseLayer(card.BoundModDirs, null, out var fb);
-                    ShowToast(fb, false, 4);
-                }
-            }
-            if (_config.CharacterCards.Count > 0) ImGui.Separator();
-            if (ImGui.Selectable("+ 保存当前角色为角色卡"))
-            {
-                _saveCardName = _objectTable.LocalPlayer?.Name.TextValue ?? "新角色卡";
-                _openSaveCardModal = true;
-            }
-            ImGui.EndCombo();
-        }
-        bool comboHot = ImGui.IsItemHovered() || ImGui.IsItemActive();
-        dl.AddRect(
-            ImGui.GetItemRectMin(),
-            ImGui.GetItemRectMax(),
-            Theme.HexToU32(comboHot ? Theme.HexGold : 0xFFFFFF, comboHot ? (byte)0x55 : (byte)0x18),
-            Theme.Scale(Theme.ControlRounding),
-            ImDrawFlags.RoundCornersAll,
-            1f);
+        ImGui.TextColored(Theme.ColGold, "Mixwell");
         curX += comboW + Theme.Scale(10f);
         foreach (var gallery in new[] { "衣橱", "搭配", "角色" })
         {
@@ -511,6 +473,11 @@ public sealed class MinimalWardrobeWindow : Window
 
     private void DrawMainArea(IReadOnlyList<ModEntry> allEntries, float contentW, float height, bool isCompactWidth)
     {
+        if (_activeGallery != "衣橱")
+        {
+            DrawSavedGallery(contentW, height);
+            return;
+        }
         bool showSubCol = _activeCustomCategoryId == null && BuiltInSubCategories.ContainsKey(_activePrimary);
         float primaryW = Theme.Scale(isCompactWidth ? 86f : 134f);
         float subW = showSubCol ? Theme.Scale(isCompactWidth ? 72f : 102f) : 0f;
@@ -553,6 +520,47 @@ public sealed class MinimalWardrobeWindow : Window
         }
     }
 
+    private void DrawSavedGallery(float width, float height)
+    {
+        ImGui.BeginChild("##SavedGallery", new Vector2(width, height), false);
+        bool characters = _activeGallery == "角色";
+        if (ImGui.Button(characters ? "+ 保存当前角色" : "+ 保存当前搭配"))
+        {
+            if (characters) { _saveCardName = _objectTable.LocalPlayer?.Name.TextValue ?? "新角色卡"; _openSaveCardModal = true; }
+            else { _savePresetName = string.Empty; _openSavePresetModal = true; }
+        }
+        ImGui.SameLine();
+        ImGui.TextColored(Theme.ColMuted, characters ? "跨种族角色卡" : "已保存的整套搭配");
+        ImGui.Spacing();
+        if (characters)
+        {
+            foreach (var card in _config.CharacterCards.ToList())
+            {
+                ImGui.PushID(card.Id);
+                ImGui.BeginGroup();
+                var interaction = ModCardWidget.DrawModCard(new ModCardViewModel { Id = card.Id, Title = card.Name, PlaceholderSubtext = $"{card.RaceDisplayName}  {card.Note}" }, Theme.Scale(180f), Theme.Scale(240f));
+                if (interaction.CardClicked)
+                {
+                    _config.ActiveCharacterCardId = card.Id; _saveConfig();
+                    if (!string.IsNullOrWhiteSpace(card.CustomizeJson)) _appearance.ApplyCustomizeJson(card.CustomizeJson, card.IncludeHair);
+                    _wardrobe.ApplyCharacterCardBaseLayer(card.BoundModDirs, null, out var feedback); ShowToast(feedback, false, 4);
+                }
+                ImGui.EndGroup(); ImGui.PopID(); ImGui.SameLine(0, Theme.Scale(12f));
+            }
+        }
+        else
+        {
+            foreach (var preset in _config.Presets.ToList())
+            {
+                ImGui.PushID(preset.Id); ImGui.BeginGroup();
+                var interaction = ModCardWidget.DrawModCard(new ModCardViewModel { Id = preset.Id, Title = preset.Name, PlaceholderSubtext = preset.Note }, Theme.Scale(180f), Theme.Scale(240f));
+                if (interaction.CardClicked) { _presetService.ApplyPreset(preset, out var feedback); ShowToast(feedback); }
+                ImGui.EndGroup(); ImGui.PopID(); ImGui.SameLine(0, Theme.Scale(12f));
+            }
+        }
+        ImGui.EndChild();
+    }
+
     private void DrawPrimarySidebarPane(IReadOnlyList<ModEntry> allEntries, float width, float height)
     {
         ImGui.PushStyleColor(ImGuiCol.ChildBg, Theme.ColSidebarBg);
@@ -572,7 +580,8 @@ public sealed class MinimalWardrobeWindow : Window
         {
             bool active = _activeCustomCategoryId == null && _activePrimary == key;
             int count = key == "all" ? activeMods.Count : activeMods.Count(m => MatchesPrimarySlot(m, key));
-            if (ModCardWidget.DrawCategoryTab($"p_{key}", label, active, itemW, isSecondary: false, icon: null, badgeCount: count, accentOnRight: onRight))
+            if (key != "all" && count == 0) continue;
+            if (ModCardWidget.DrawCategoryTab($"p_{key}", label, active, itemW, isSecondary: false, icon: null, badgeCount: 0, accentOnRight: onRight))
             {
                 _activePrimary = key;
                 _activeCustomCategoryId = null;
@@ -957,24 +966,7 @@ public sealed class MinimalWardrobeWindow : Window
 
     private bool MatchesPrimarySlot(ModEntry mod, string primaryKey)
     {
-        if (_v3.State.SlotVisibilityOverrides.TryGetValue(mod.DirectoryName, out var ov) && ov.Count > 0)
-            return ov.Contains(primaryKey);
-
-        var cats = mod.Categories ?? new List<string>();
-        var items = mod.VanillaItems ?? new List<VanillaItemRef>();
-        return primaryKey switch
-        {
-            "set" => items.Select(i => i.EquipSlotCategory).Distinct().Count() >= 2 || cats.Any(c => c.Contains("套装")),
-            "body" => items.Any(i => i.EquipSlotCategory == 4) || cats.Any(c => c.Contains("上衣") || c.Contains("上身")),
-            "legs" => items.Any(i => i.EquipSlotCategory == 7) || cats.Any(c => c.Contains("下装") || c.Contains("裤")),
-            "feet" => items.Any(i => i.EquipSlotCategory == 8) || cats.Any(c => c.Contains("鞋") || c.Contains("脚")),
-            "head" => items.Any(i => i.EquipSlotCategory == 3) || cats.Any(c => c.Contains("头")),
-            "hands" => items.Any(i => i.EquipSlotCategory == 5) || cats.Any(c => c.Contains("手")),
-            "acc" => items.Any(i => i.EquipSlotCategory is 9 or 10 or 11 or 12) || cats.Any(c => c.Contains("饰品")),
-            "hair" => (mod.HairIds != null && mod.HairIds.Count > 0) || cats.Any(c => c.Contains("发型")),
-            "weapon" => false,
-            _ => true,
-        };
+        return ModIndexService.IsVisibleInSlot(mod, primaryKey, _v3.State.SlotVisibilityOverrides);
     }
 
     private string ResolveModSubCategory(ModEntry mod, string primaryKey)

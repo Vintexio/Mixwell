@@ -292,10 +292,13 @@ public sealed class PenumbraAdapter : IModSourceAdapter
     }
 
     public bool TryOpenModInPenumbra(string modDir)
+        => TryOpenModInPenumbra(modDir, string.Empty);
+
+    public bool TryOpenModInPenumbra(string modDir, string modName)
     {
         try
         {
-            var ec = _openMainWindow.Invoke(TabType.Mods, modDir ?? string.Empty, string.Empty);
+            var ec = _openMainWindow.Invoke(TabType.Mods, modDir ?? string.Empty, modName ?? string.Empty);
             if (ec != PenumbraApiEc.Success && ec != PenumbraApiEc.NothingChanged)
             {
                 _log.Warning($"[Mixwell] 打开 Penumbra Mod 窗口返回 {ec} ({modDir})");
