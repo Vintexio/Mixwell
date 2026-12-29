@@ -36,6 +36,8 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
     private readonly SetBonusItem _setBonusItem;
     private readonly GetDesignList _getDesignList;
     private readonly GetDesignBase64 _getDesignBase64;
+    private readonly GetDesignJObject _getDesignJObject;
+    private readonly ApplyDesign _applyDesign;
 
     private bool _isAvailable;
     private DateTime _lastProbeUtc = DateTime.MinValue;
@@ -70,6 +72,8 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
         _setBonusItem = new SetBonusItem(pi);
         _getDesignList = new GetDesignList(pi);
         _getDesignBase64 = new GetDesignBase64(pi);
+        _getDesignJObject = new GetDesignJObject(pi);
+        _applyDesign = new ApplyDesign(pi);
 
         ProbeAvailability();
     }
@@ -112,6 +116,13 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
             _stateSubscriptions.Add(StateChanged.Subscriber(_pi, ptr => callback(ptr)));
         }
         catch (Exception ex) { _log.Debug($"[Mixwell] Glamourer StateChanged 订阅不可用：{ex.Message}"); }
+    }
+
+    public void SubscribePlayerStateChangedWithType(Action<nint, StateChangeType> callback)
+    {
+        if (callback == null) return;
+        try { _stateSubscriptions.Add(StateChangedWithType.Subscriber(_pi, (ptr, type) => callback(ptr, type))); }
+        catch (Exception ex) { _log.Debug($"[Mixwell] Glamourer StateChangedWithType 订阅不可用：{ex.Message}"); }
     }
 
     public string? CapturePlayerStateBase64()
@@ -611,7 +622,30 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
                 }
             }
 
-            state["Customize"] = incomingCustomize;
+            currentCustomize ??= new JObject();
+            foreach (var prop in incomingCustomize.Properties())
+            {
+                if (!includeHair && HairRelatedCustomizeFields.Any(x => x.Equals(prop.Name, StringComparison.OrdinalIgnoreCase))) continue;
+                if (prop.Value is JObject designField)
+                {
+                    var apply = FindProp(designField, "Apply")?.Value;
+                    if (apply?.Type == JTokenType.Boolean && !apply.Value<bool>()) continue;
+                    var value = FindProp(designField, "Value")?.Value;
+                    if (value == null) continue;
+                    var target = FindProp(currentCustomize, prop.Name);
+                    if (target?.Value is JObject targetObj)
+                    {
+                        targetObj["Value"] = value.DeepClone();
+                        targetObj["Apply"] = true;
+                    }
+                    else currentCustomize[prop.Name] = value.DeepClone();
+                }
+                else
+                {
+                    currentCustomize[prop.Name] = prop.Value.DeepClone();
+                }
+            }
+            state["Customize"] = currentCustomize;
             var applyEc = _applyState.Invoke(state, objectIndex, LockKey, ApplyFlag.Customization);
             if (applyEc != GlamourerApiEc.Success)
                 _log.Warning($"[Mixwell] Glamourer 应用 Customize 返回 {applyEc}");
@@ -1082,6 +1116,26 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
         return result;
     }
 
+    public bool ApplyGlamourerDesignCustomize(Guid designId, bool includeHair, int objectIndex = 0)
+    {
+        if (designId == Guid.Empty) return false;
+        try
+        {
+            if (includeHair && _applyDesign.Invoke(designId, objectIndex, LockKey, ApplyFlag.Customization) == GlamourerApiEc.Success)
+                return true;
+        }
+        catch (Exception ex) { _log.Debug($"[Mixwell] ApplyDesign IPC 失败，回退 Customize：{ex.Message}"); }
+        var state = GetGlamourerDesignJObject(designId);
+        var customize = FindProp(state, "Customize")?.Value as JObject;
+        return customize != null && ApplyCustomizeJson(customize.ToString(Newtonsoft.Json.Formatting.None), includeHair, objectIndex);
+    }
+
+    private JObject? GetGlamourerDesignJObject(Guid designId)
+    {
+        try { return _getDesignJObject.Invoke(designId); }
+        catch { return TryDecodeStateBase64(GetGlamourerDesignBase64(designId), out var state) ? state : null; }
+    }
+
     /// <summary>读取 Glamourer 设计的 Base64 编码 JSON（GetDesignBase64）。</summary>
     public string? GetGlamourerDesignBase64(Guid designId)
     {
@@ -1108,10 +1162,12 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
     public GlamourerDesignInspectResult? InspectGlamourerDesign(Guid designId, string displayName)
     {
         var encoded = GetGlamourerDesignBase64(designId);
-        if (!TryDecodeStateBase64(encoded, out var state)) return null;
+        var state = GetGlamourerDesignJObject(designId);
+        if (state == null && !TryDecodeStateBase64(encoded, out state)) return null;
+        bool isDesign = IsGlamourerDesignJson(state);
         var customize = FindProp(state, "Customize")?.Value as JObject;
-        var hasCustomize = customize != null && customize.Properties().Any(p =>
-            !(p.Value is JObject o) || FindProp(o, "Apply")?.Value is not JValue v || v.Type != JTokenType.Boolean || v.Value<bool>());
+        var core = new HashSet<string>(new[] { "Race", "Clan", "Gender", "Face", "SkinColor", "EyeColor", "Height", "BustSize", "LipColor", "FacePaint", "TailShape", "EarLength", "HairStyle", "HairColor", "Highlights", "HighlightsColor" }, StringComparer.OrdinalIgnoreCase);
+        var hasCustomize = customize != null && customize.Properties().Any(p => core.Contains(p.Name) && (p.Value is not JObject o || ShouldApplyDesignField(o, isDesign)));
         string? customizeJson = hasCustomize ? customize!.ToString(Newtonsoft.Json.Formatting.None) : null;
         TryExtractDesignRequirements(encoded, out _, out _, out var raceCode);
         raceCode = RaceCatalog.NormalizeRaceCode(raceCode);

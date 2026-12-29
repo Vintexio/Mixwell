@@ -27,18 +27,20 @@ public sealed partial class MinimalWardrobeWindow
         DrawSimplePopups();
     }
 
-    private List<(Guid Id, string Name)> _glaDesignCache = new();
+    private List<(Guid Id, string Name, bool HasCustomize, string RaceDisplayName)> _glaDesignCache = new();
     private string _glaSearchFilter = string.Empty;
     private bool _glaImportModalWasOpen;
     private bool _glaIncludeCPlus = true;
     private int _glaPreviewAliveCount;
     private List<string> _glaPreviewMissingMods = new();
+    private bool _glaShowAllDesigns;
+    private string _glaPreviewError = string.Empty;
 
     private void RefreshGlamourerDesignCache()
     {
         _glaDesignCache = _appearance is GlamourerAdapter ga
-            ? ga.GetGlamourerDesigns().ToList()
-            : new List<(Guid Id, string Name)>();
+            ? ga.GetGlamourerDesigns().Select(d => { var i = ga.InspectGlamourerDesign(d.Id, d.Name); return (d.Id, d.Name, i?.HasCustomize == true, i?.RaceDisplayName ?? string.Empty); }).ToList()
+            : new List<(Guid Id, string Name, bool HasCustomize, string RaceDisplayName)>();
     }
 
     private void DrawGlamourerImportModal()
@@ -51,6 +53,7 @@ public sealed partial class MinimalWardrobeWindow
             _glaSelectedDesignId = Guid.Empty;
             _glaPreviewAliveCount = 0;
             _glaPreviewMissingMods.Clear();
+            _glaPreviewError = string.Empty;
             _glaSearchFilter = string.Empty;
             _glaImportModalWasOpen = true;
             ImGui.OpenPopup("##GlaImportModal");
@@ -70,6 +73,7 @@ public sealed partial class MinimalWardrobeWindow
             ImGui.SameLine(0, Theme.Scale(8f));
             if (ImGui.Button("刷新", Theme.Scale(72f, 0f))) RefreshGlamourerDesignCache();
             ImGui.Spacing();
+            ImGui.Checkbox("显示全部设计（含纯衣服）", ref _glaShowAllDesigns);
 
             float listH = Theme.Scale(215f);
             ImGui.BeginChild("##gla_list", new Vector2(0, listH), true);
@@ -81,18 +85,21 @@ public sealed partial class MinimalWardrobeWindow
             {
                 foreach (var d in _glaDesignCache)
                 {
+                    if (!_glaShowAllDesigns && !d.HasCustomize) continue;
                     if (!string.IsNullOrWhiteSpace(_glaSearchFilter)
                         && !d.Name.Contains(_glaSearchFilter, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (ImGui.Selectable($"{d.Name}##gla_{d.Id}", _glaSelectedDesignId == d.Id))
+                    var tag = d.HasCustomize ? d.RaceDisplayName : "纯衣服";
+                    if (ImGui.Selectable($"{d.Name}  [{tag}]##gla_{d.Id}", _glaSelectedDesignId == d.Id))
                     {
                         _glaSelectedDesignId = d.Id;
                         _glaSelectedInspect = ga.InspectGlamourerDesign(d.Id, d.Name);
                         if (_glaSelectedInspect != null)
                         {
-                            var (alive, missing) = _wardrobe.PreviewGlamourerDesignForCharacter(_glaSelectedInspect, _glaIncludeHair);
+                            var (applied, alive, missing, error) = _wardrobe.PreviewGlamourerDesignForCharacter(_glaSelectedInspect, _glaIncludeHair);
                             _glaPreviewAliveCount = alive;
                             _glaPreviewMissingMods = missing;
+                            _glaPreviewError = error ?? string.Empty;
                         }
                     }
                 }
@@ -102,7 +109,9 @@ public sealed partial class MinimalWardrobeWindow
 
             if (_glaSelectedInspect != null)
             {
-                if (!_glaSelectedInspect.HasCustomize)
+                if (!string.IsNullOrWhiteSpace(_glaPreviewError))
+                    ImGui.TextColored(Theme.ColGold, _glaPreviewError);
+                else if (!_glaSelectedInspect.HasCustomize)
                     ImGui.TextColored(Theme.ColMuted, "提示：该 Design 未包含捏脸（Customize）数据，可能是纯衣服设计。");
                 else if (_glaPreviewMissingMods.Count > 0)
                     ImGui.TextColored(Theme.ColGold, $"⚠ 跳过 {_glaPreviewMissingMods.Count} 个已失效旧 Mod：{string.Join("、", _glaPreviewMissingMods.Take(3))}");

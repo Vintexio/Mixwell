@@ -51,6 +51,8 @@ public sealed class PresetService : IDisposable
     private uint _lastObservedJobId;
     private uint _pendingJobSwitchId;
     private DateTime? _pendingJobSwitchAtUtc;
+    private DateTime _lastAutomationReapplyUtc = DateTime.MinValue;
+    private readonly Queue<DateTime> _automationReapplyHistory = new();
 
     /// <summary>自动换装完成后由组合根叠加当前职业绑定的武器（不参与手动整套还原）。</summary>
     public Action<uint>? AfterAutoPresetApplied { get; set; }
@@ -944,6 +946,26 @@ public sealed class PresetService : IDisposable
             HasActivePresetTweak = true;
     }
 
+    public void OnGlamourerAutomationStateChanged(uint currentJob)
+    {
+        var matched = ResolvePresetForJob(currentJob);
+        if (matched == null)
+        {
+            if (_activePresetId == null || HasActivePresetTweak) return;
+            matched = (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(p => string.Equals(p.Id, _activePresetId, StringComparison.OrdinalIgnoreCase));
+            if (matched == null) return;
+        }
+        var now = DateTime.UtcNow;
+        while (_automationReapplyHistory.Count > 0 && (now - _automationReapplyHistory.Peek()).TotalSeconds > 5) _automationReapplyHistory.Dequeue();
+        if ((now - _lastAutomationReapplyUtc).TotalMilliseconds < 800 || _automationReapplyHistory.Count >= 2) return;
+        _lastAutomationReapplyUtc = now;
+        _automationReapplyHistory.Enqueue(now);
+        _pendingApplyBase64 = matched.GlamourerStateBase64;
+        _pendingIncludeWeapon = matched.IncludeWeapon;
+        _pendingApplyObjectIndex = 0;
+        _pendingApplyAtUtc = now.AddMilliseconds(350);
+    }
+
     public bool IsBoundAllJobs(ModPreset preset) => preset?.BoundRoleGroups?.Any(g => string.Equals(g, JobCatalog.AllRoleGroup, StringComparison.OrdinalIgnoreCase)) == true;
     public ModPreset? GetPresetBoundToAllJobs() => (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(IsBoundAllJobs);
     public ModPreset? GetPresetBoundToJob(uint jobId) => (_config.Presets ?? new List<ModPreset>()).FirstOrDefault(p => p?.BoundJobIds?.Contains(jobId) == true);
@@ -1194,6 +1216,11 @@ public sealed class PresetService : IDisposable
                 Notify(feedback, true);
                 _log.Warning($"[Mixwell] [衣橱] 切职业 {jobId} 自动换装失败：{feedback}");
             }
+        }
+        else
+        {
+            _activePresetId = null;
+            HasActivePresetTweak = false;
         }
 
         // 无论是否有整套预设，都交给衣橱叠加该职业绑定的武器（若已绑定）。

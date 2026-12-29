@@ -37,11 +37,6 @@ public sealed partial class MinimalWardrobeWindow
         }
         else
         {
-            if (ImGui.Button("+ 保存当前搭配"))
-            {
-                _savePresetName = string.Empty;
-                _openSavePresetModal = true;
-            }
         }
 
         uint currentJob = _objectTable.LocalPlayer?.ClassJob.RowId ?? 0u;
@@ -87,6 +82,12 @@ public sealed partial class MinimalWardrobeWindow
                     _presetService.RestoreBoundOutfitForCurrentJob(out var fb);
                     ShowToast(fb);
                 }
+            }
+            ImGui.SameLine(0, Theme.Scale(10f));
+            if (ImGui.SmallButton("+ 保存当前"))
+            {
+                _savePresetName = string.Empty;
+                _openSavePresetModal = true;
             }
         }
         else
@@ -355,7 +356,7 @@ public sealed partial class MinimalWardrobeWindow
             }
             else if (b.Kind == "all")
             {
-                DrawCenteredIcon(dl, center, FontAwesomeIcon.Star, Theme.HexToU32(Theme.HexGold, 0xFF));
+                DrawCenteredIcon(dl, center, FontAwesomeIcon.Thumbtack, Theme.HexToU32(Theme.HexGold, 0xFF));
             }
             else if (b.Kind == "job")
             {
@@ -375,7 +376,11 @@ public sealed partial class MinimalWardrobeWindow
             else
             {
                 uint tint = RoleMorandiColor(b.Role, isSuppressedBadge ? (byte)0x55 : (byte)0xF0);
-                DrawCenteredText(dl, center, RoleMonogram(b.Role), tint);
+                var roleTex = _coverCache.TryGetGameIcon(RoleIconId(b.Role));
+                if (roleTex != null && roleTex.TryGetWrap(out var roleWrap, out _))
+                    dl.AddImage(roleWrap.Handle, p, p + new Vector2(badgeSize, badgeSize), Vector2.Zero, Vector2.One, tint);
+                else
+                    DrawCenteredText(dl, center, b.Role[..1], tint);
             }
 
             if (hov)
@@ -437,13 +442,13 @@ public sealed partial class MinimalWardrobeWindow
             if (!boundAll)
             {
                 Vector2 p = startPos + new Vector2(badgeStep * nextSlot, 0f);
-                if (DrawCircleIconButton(dl, p, badgeSize, $"##star_{preset.Id}", FontAwesomeIcon.Star, Theme.HexToU32(Theme.HexGold, 0x80), "设为全职业常驻", out bool starHov))
+                if (DrawCircleIconButton(dl, p, badgeSize, $"##alljobs_{preset.Id}", FontAwesomeIcon.Thumbtack, Theme.HexToU32(Theme.HexGold, 0x88), "设为全职业常驻", out bool allHov))
                 {
                     _presetService.ToggleAllJobsBinding(preset, out var fb);
                     ShowToast(fb);
                     consumed = true;
                 }
-                anyBadgeHovered |= starHov;
+                anyBadgeHovered |= allHov;
                 nextSlot++;
             }
 
@@ -534,16 +539,10 @@ public sealed partial class MinimalWardrobeWindow
         dl.AddText(center - sz * 0.5f, color, text);
     }
 
-    private static string RoleMonogram(string role) => role switch
+    private static uint RoleIconId(string role) => role switch
     {
-        "Tank" => "坦",
-        "Healer" => "治",
-        "Melee" => "近",
-        "Ranged" => "远",
-        "Caster" => "法",
-        "Crafter" => "产",
-        "Gatherer" => "采",
-        _ => "?",
+        "Tank" => 62581u, "Healer" => 62582u, "Melee" => 62584u, "Ranged" => 62585u,
+        "Caster" => 62586u, "Crafter" => 62108u, "Gatherer" => 62116u, _ => 0u,
     };
 
     private static string RoleFullName(string role) => role switch
@@ -589,7 +588,7 @@ public sealed partial class MinimalWardrobeWindow
                 ImGui.SameLine(0, Theme.Scale(10f));
                 bool isAll = _presetService.IsBoundAllJobs(target);
                 if (isAll) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColCyanSoft);
-                if (ImGui.SmallButton(isAll ? "★ 全局常驻" : "设为全局常驻"))
+                if (ImGui.SmallButton(isAll ? "全局常驻 ✓" : "设为全局常驻"))
                 {
                     _presetService.ToggleAllJobsBinding(target, out var fb);
                     ShowToast(fb);
@@ -693,7 +692,12 @@ public sealed partial class MinimalWardrobeWindow
             : hov ? Theme.HexToU32(Theme.HexCyan, 0xB0) : Theme.HexToU32(0xFFFFFF, 0x20);
         dl.AddRectFilled(p, p + new Vector2(size, size), bg, Theme.Scale(5f));
         dl.AddRect(p, p + new Vector2(size, size), border, Theme.Scale(5f));
-        DrawCenteredText(dl, p + new Vector2(size * 0.5f, size * 0.5f), RoleMonogram(role), RoleMorandiColor(role, boundHere ? (byte)0xFF : (byte)0xCC));
+        var roleTex = _coverCache.TryGetGameIcon(RoleIconId(role));
+        if (roleTex != null && roleTex.TryGetWrap(out var roleWrap, out _))
+        {
+            float pad = Theme.Scale(3.5f);
+            dl.AddImage(roleWrap.Handle, p + new Vector2(pad, pad), p + new Vector2(size - pad, size - pad), Vector2.Zero, Vector2.One, boundHere ? 0xFFFFFFFF : 0xB5FFFFFF);
+        }
 
         if (owner != null)
             dl.AddCircleFilled(p + new Vector2(size - Theme.Scale(4f), Theme.Scale(4f)), Theme.Scale(2.5f), Theme.HexToU32(Theme.HexGold, 0xE0));
@@ -738,9 +742,9 @@ public sealed partial class MinimalWardrobeWindow
 
         uint tint = boundHere
             ? Theme.HexToU32(Theme.HexGold, 0xFF)
-            : hov ? Theme.HexToU32(Theme.HexCyan, 0xE8) : Theme.HexToU32(Theme.HexMuted, 0xC0);
+            : hov ? Theme.HexToU32(Theme.HexCyan, 0xF0) : Theme.HexToU32(Theme.HexText, 0xB8);
 
-        var tex = _coverCache.TryGetGameIcon(62800u + jobId);
+        var tex = _coverCache.TryGetGameIcon(62100u + jobId) ?? _coverCache.TryGetGameIcon(62800u + jobId);
         if (tex != null && tex.TryGetWrap(out var wrap, out _))
         {
             float pad = Theme.Scale(3.5f);

@@ -7,6 +7,7 @@ using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Glamourer.Api.Enums;
 using ModAtlas.Core.Interfaces;
 using ModAtlas.Modules.DynamicPriority;
 using ModAtlas.Services;
@@ -248,9 +249,13 @@ public sealed class Plugin : IDalamudPlugin
                     _presetService.MarkActivePresetTweaked();
             });
         }
-        if (_appearance is GlamourerAdapter glamourerAdapter) glamourerAdapter.SubscribePlayerStateChanged(actorAddr =>
+        if (_appearance is GlamourerAdapter glamourerAdapter) glamourerAdapter.SubscribePlayerStateChangedWithType((actorAddr, changeType) =>
         {
-            if (objectTable.LocalPlayer is { } lp && actorAddr == lp.Address && _presetService.ActivePresetId != null && !_presetService.IsApplying && !_wardrobe.IsApplying && !_wardrobe.IsPenumbraTryOnActive)
+            if (objectTable.LocalPlayer is not { } lp || actorAddr != lp.Address || _presetService.IsApplying || _wardrobe.IsApplying || _wardrobe.IsPenumbraTryOnActive || _wardrobe.IsGlaImportPreviewing) return;
+            var job = lp.ClassJob.RowId;
+            if (changeType is StateChangeType.Design or StateChangeType.Reset or StateChangeType.Reapply)
+                _presetService.OnGlamourerAutomationStateChanged(job);
+            else
                 _presetService.MarkActivePresetTweaked();
         });
 
