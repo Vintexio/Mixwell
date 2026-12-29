@@ -178,6 +178,10 @@ public sealed partial class MinimalWardrobeWindow : Window
     private string _toastText = string.Empty;
     private bool _toastShowUndo;
     private DateTime _toastUntilUtc = DateTime.MinValue;
+    private EquipSlot _drawerSlot = EquipSlot.Feet;
+    private bool _drawerVariantsOpen;
+    private string _drawerSearch = string.Empty;
+    private string? _favoriteContextId;
 
     private void OpenHighResPreview(string? path)
     {
@@ -302,7 +306,7 @@ public sealed partial class MinimalWardrobeWindow : Window
         float contentW = ImGui.GetWindowWidth() - pad * 2f;
 
         bool showToast = DateTime.UtcNow < _toastUntilUtc;
-        float footerHeight = (_wardrobe.HasTemporaryOutfit ? Theme.Scale(isCompactWidth ? 68f : 46f) : 0f)
+        float footerHeight = (_wardrobe.HasTemporaryOutfit ? Theme.Scale(isCompactWidth ? 104f : 78f) : 0f)
             + (_batchMode ? Theme.Scale(42f) : 0f)
             + (showToast ? Theme.Scale(36f) : 0f);
         float mainHeight = Math.Max(Theme.Scale(220f), ImGui.GetWindowHeight() - ImGui.GetCursorPosY() - footerHeight - pad);
@@ -327,6 +331,12 @@ public sealed partial class MinimalWardrobeWindow : Window
         {
             foreach (var p in _previewCache.GetPreviewPaths(_lastCaptureModDir))
                 _coverCache.Invalidate(p);
+            if (!string.IsNullOrWhiteSpace(_favoriteContextId))
+            {
+                var cover = _previewCache.GetPreviewPaths(_lastCaptureModDir).FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(cover)) _v3.UpdateFavoritePieceCover(_favoriteContextId, cover);
+                _favoriteContextId = null;
+            }
             _lastCaptureModDir = null;
         }
         _wasCapturing = capturing;
@@ -617,7 +627,7 @@ public sealed partial class MinimalWardrobeWindow : Window
 
     private void DrawTryOnFooter(float contentW, bool isCompactWidth)
     {
-        float barH = Theme.Scale(isCompactWidth ? 64f : 40f);
+        float barH = Theme.Scale(isCompactWidth ? 100f : 74f);
         float rounding = Theme.Scale(Theme.Rounding);
         var barMin = Theme.Snap(ImGui.GetCursorScreenPos());
         var barMax = Theme.Snap(new Vector2(barMin.X + contentW, barMin.Y + barH));
@@ -629,9 +639,12 @@ public sealed partial class MinimalWardrobeWindow : Window
         dl.AddLine(new Vector2(barMin.X + rounding, barMin.Y + 1f), new Vector2(barMax.X - rounding, barMin.Y + 1f), Theme.HexToU32(0xFFFFFF, 0x1E), 1f);
 
         var active = _wardrobe.ActiveTemporaryMods.ToList();
+        float slotY = Theme.Snap(barMin.Y + Theme.Scale(7f));
+        ImGui.SetCursorScreenPos(new Vector2(barMin.X + Theme.Scale(10f), slotY));
+        DrawSlotPills();
         if (!isCompactWidth)
         {
-            float innerY = Theme.Snap(barMin.Y + (barH - Theme.Scale(26f)) * 0.5f);
+            float innerY = Theme.Snap(barMin.Y + Theme.Scale(40f));
             ImGui.SetCursorScreenPos(new Vector2(barMin.X + Theme.Scale(12f), innerY));
             ImGui.AlignTextToFramePadding();
             ImGui.TextColored(Theme.ColGold, $"试穿 {active.Count}");
@@ -654,7 +667,7 @@ public sealed partial class MinimalWardrobeWindow : Window
         else
         {
             // 竖版紧凑双行浮岛：上行显示已试穿件数 + 最新一件可卸胶囊；下行三枚操作按钮不溢出
-            float row1Y = Theme.Snap(barMin.Y + Theme.Scale(6f));
+            float row1Y = Theme.Snap(barMin.Y + Theme.Scale(38f));
             ImGui.SetCursorScreenPos(new Vector2(barMin.X + Theme.Scale(10f), row1Y));
             ImGui.AlignTextToFramePadding();
             ImGui.TextColored(Theme.ColGold, $"试穿 {active.Count}");
@@ -670,7 +683,7 @@ public sealed partial class MinimalWardrobeWindow : Window
                 }
             }
 
-            float row2Y = Theme.Snap(barMin.Y + Theme.Scale(34f));
+            float row2Y = Theme.Snap(barMin.Y + Theme.Scale(68f));
             ImGui.SetCursorScreenPos(new Vector2(barMin.X + Theme.Scale(10f), row2Y));
             DrawTryOnActionButtons();
         }
@@ -678,6 +691,18 @@ public sealed partial class MinimalWardrobeWindow : Window
 
     private void DrawTryOnActionButtons()
     {
+        bool canUndo = _wardrobe.CanUndoTryOn;
+        bool canRedo = _wardrobe.CanRedoTryOn;
+        ImGui.BeginDisabled(!canUndo);
+        if (ImGui.SmallButton("←##tryon_undo")) { if (_wardrobe.UndoTryOnStep()) ShowToast("已撤销上一步试穿", false, 2); }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered()) { ImGui.BeginTooltip(); ImGui.TextUnformatted("撤销上一步试穿 (A/B 对比)"); ImGui.EndTooltip(); }
+        ImGui.SameLine(0, Theme.Scale(3f));
+        ImGui.BeginDisabled(!canRedo);
+        if (ImGui.SmallButton("→##tryon_redo")) { if (_wardrobe.RedoTryOnStep()) ShowToast("已重做试穿", false, 2); }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered()) { ImGui.BeginTooltip(); ImGui.TextUnformatted("重做试穿 (A/B 对比)"); ImGui.EndTooltip(); }
+        ImGui.SameLine(0, Theme.Scale(6f));
         if (ImGui.Button(_hatVisible ? "头饰: 显示" : "头饰: 隐藏", new Vector2(Theme.Scale(86f), Theme.Scale(26f))))
         {
             _hatVisible = !_hatVisible;
@@ -703,6 +728,46 @@ public sealed partial class MinimalWardrobeWindow : Window
             _openSavePresetModal = true;
         }
         ImGui.PopStyleColor(3);
+    }
+
+    private void DrawSlotPills()
+    {
+        var slots = new[] { (EquipSlot.Head, "头", "Head"), (EquipSlot.Body, "身", "Body"), (EquipSlot.Hands, "手", "Hands"), (EquipSlot.Legs, "腿", "Legs"), (EquipSlot.Feet, "脚", "Feet") };
+        foreach (var (slot, label, key) in slots)
+        {
+            DrawSlotPill(slot, label, key);
+            ImGui.SameLine(0, Theme.Scale(4f));
+        }
+        bool accLocked = new[] { EquipSlot.Ears, EquipSlot.Neck, EquipSlot.Wrists, EquipSlot.RFinger, EquipSlot.LFinger }.Any(_wardrobe.IsSlotLocked);
+        var accActive = _wardrobe.GetActiveModForSlot(EquipSlot.Ears) ?? _wardrobe.GetActiveModForSlot(EquipSlot.Neck) ?? _wardrobe.GetActiveModForSlot(EquipSlot.Wrists);
+        DrawSlotPill(EquipSlot.Ears, "饰", "Accessories", accLocked, accActive);
+    }
+
+    private void DrawSlotPill(EquipSlot slot, string label, string key, bool? lockedOverride = null, ModEntry? activeOverride = null)
+    {
+        bool locked = lockedOverride ?? _wardrobe.IsSlotLocked(slot);
+        var active = activeOverride ?? _wardrobe.GetActiveModForSlot(slot);
+        bool highlighted = active != null && !locked;
+        ImGui.PushStyleColor(ImGuiCol.Button, locked ? Theme.ColGold : highlighted ? Theme.ColCyanSoft : Theme.ColSectionBg);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Theme.ColCardHover);
+        ImGui.PushStyleColor(ImGuiCol.Text, locked ? Theme.ColDarkText : highlighted ? Theme.ColCyan : Theme.ColMuted);
+        string text = locked ? $"{label}[锁]" : label;
+        if (ImGui.SmallButton($"{text}##slot_{key}")) { _drawerSlot = slot; _drawerVariantsOpen = false; _drawerSearch = string.Empty; ImGui.OpenPopup($"##SlotDrawer_{key}"); }
+        bool right = ImGui.IsItemClicked(ImGuiMouseButton.Right);
+        ImGui.PopStyleColor(3);
+        if (right && key != "Accessories")
+        {
+            bool nowLocked = _wardrobe.ToggleSlotLock(slot);
+            ShowToast(nowLocked ? $"已锁定 {label}" : $"已解锁 {label}", false, 2);
+        }
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            ImGui.TextUnformatted(active == null ? "当前无试穿单品" : active.DisplayName);
+            ImGui.TextUnformatted(locked ? "已锁定" : "未锁定");
+            ImGui.TextUnformatted("左键打开单品抽屉 / 右键快速锁定");
+            ImGui.EndTooltip();
+        }
     }
 
     private static void CenterText(string text, Vector4 color)

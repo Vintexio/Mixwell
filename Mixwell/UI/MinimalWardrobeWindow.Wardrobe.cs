@@ -215,6 +215,8 @@ public sealed partial class MinimalWardrobeWindow
         float cardH = Theme.Snap(cardW * Theme.CardAspectRatio);
 
         int rows = (cards.Count + cols - 1) / cols;
+        var lockedBody = _wardrobe.IsSlotLocked(EquipSlot.Body) ? _wardrobe.GetActiveModForSlot(EquipSlot.Body) : null;
+        var lockedLegs = _wardrobe.IsSlotLocked(EquipSlot.Legs) ? _wardrobe.GetActiveModForSlot(EquipSlot.Legs) : null;
         IReadOnlyList<string>? visibleOrder = _sortMode == 2 ? cards.Select(c => c.DirectoryName).ToList() : null;
         var clipper = new ImGuiListClipper();
         clipper.Begin(rows, cardH + gap);
@@ -227,7 +229,10 @@ public sealed partial class MinimalWardrobeWindow
                     int idx = r * cols + c;
                     if (idx >= cards.Count) break;
                     if (c > 0) ImGui.SameLine(0, gap);
-                    DrawModCardItem(cards[idx], scope, currentRace, isHeadOrHair, cardW, cardH, visibleOrder);
+                    string? familyWarning = lockedBody != null || lockedLegs != null
+                        ? WardrobeSlotService.GetCrossBodyFamilyWarning(cards[idx], lockedBody, lockedLegs, scope)
+                        : null;
+                    DrawModCardItem(cards[idx], scope, currentRace, isHeadOrHair, cardW, cardH, visibleOrder, familyWarning);
                 }
             }
         }
@@ -237,7 +242,7 @@ public sealed partial class MinimalWardrobeWindow
         ImGui.EndChild();
     }
 
-    private void DrawModCardItem(ModEntry mod, WardrobeApplyScope scope, string? currentRace, bool isHeadOrHair, float cardW, float cardH, IReadOnlyList<string>? visibleOrder)
+    private void DrawModCardItem(ModEntry mod, WardrobeApplyScope scope, string? currentRace, bool isHeadOrHair, float cardW, float cardH, IReadOnlyList<string>? visibleOrder, string? familyWarning)
     {
         bool isWorn = _wardrobe.ActiveTemporaryMods.Values.Contains(mod.DirectoryName, StringComparer.OrdinalIgnoreCase);
         bool isPicked = _batchSelected.Contains(mod.DirectoryName);
@@ -275,6 +280,17 @@ public sealed partial class MinimalWardrobeWindow
         }, cardW, cardH);
         if (dimForRaceHint) ImGui.PopStyleVar();
         var afterCardPos = ImGui.GetCursorScreenPos();
+        if (!string.IsNullOrWhiteSpace(familyWarning))
+        {
+            var draw = ImGui.GetWindowDrawList();
+            draw.AddCircleFilled(new Vector2(cardMin.X + cardW - Theme.Scale(9f), cardMin.Y + Theme.Scale(9f)), Theme.Scale(3f), Theme.HexToU32(Theme.HexGold, 0xDD));
+            if (interaction.Hovered)
+            {
+                ImGui.BeginTooltip();
+                ImGui.TextUnformatted(familyWarning);
+                ImGui.EndTooltip();
+            }
+        }
 
         bool hoverActionConsumed = DrawCardHoverActions(
             mod.DirectoryName, cardMin, cardW, cardH, interaction.Hovered, previewPaths.Count > 0, afterCardPos,

@@ -26,8 +26,163 @@ public sealed partial class MinimalWardrobeWindow
         DrawGlamourerImportModal();
         DrawGlamourerOutfitImportModal();
         DrawSimplePopups();
+        DrawSlotDrawerPopups();
         DrawHighResPreviewModal();
     }
+
+    private void DrawSlotDrawerPopups()
+    {
+        string key = _drawerSlot is EquipSlot.Ears or EquipSlot.Neck or EquipSlot.Wrists or EquipSlot.RFinger or EquipSlot.LFinger ? "Accessories" : _drawerSlot.ToString();
+        string popupId = $"##SlotDrawer_{key}";
+        ImGui.SetNextWindowSizeConstraints(new Vector2(Theme.Scale(336f), 0f), new Vector2(Theme.Scale(420f), Theme.Scale(480f)));
+        if (!ImGui.BeginPopup(popupId)) return;
+        if (key == "Accessories")
+        {
+            var tabs = new[] { (EquipSlot.Ears, "耳"), (EquipSlot.Neck, "颈"), (EquipSlot.Wrists, "腕"), (EquipSlot.RFinger, "右戒"), (EquipSlot.LFinger, "左戒") };
+            foreach (var (slot, label) in tabs)
+            {
+                bool activeTab = _drawerSlot == slot;
+                if (activeTab) ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColGold);
+                if (activeTab) ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColDarkText);
+                if (ImGui.SmallButton($"{label}##drawer_tab_{slot}")) { _drawerSlot = slot; _drawerVariantsOpen = false; }
+                if (activeTab) ImGui.PopStyleColor(2);
+                ImGui.SameLine(0, Theme.Scale(3f));
+            }
+            ImGui.NewLine();
+        }
+        DrawSlotDrawerActionRow(_drawerSlot);
+        ImGui.Separator();
+        DrawFavoritePieceGrid(_drawerSlot);
+        ImGui.EndPopup();
+    }
+
+    private void DrawSlotDrawerActionRow(EquipSlot slot)
+    {
+        bool locked = _wardrobe.IsSlotLocked(slot);
+        if (ImGui.SmallButton(locked ? "已锁定" : "锁定"))
+        {
+            _wardrobe.ToggleSlotLock(slot);
+            ShowToast(locked ? $"已解锁 {SlotLabel(slot)}" : $"已锁定 {SlotLabel(slot)}", false, 2);
+        }
+        ImGui.SameLine();
+        var active = _wardrobe.GetActiveModForSlot(slot);
+        bool canFavorite = active != null;
+        ImGui.BeginDisabled(!canFavorite);
+        if (ImGui.SmallButton("收藏这件") && active != null)
+        {
+            var settings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (_penumbra?.GetCurrentCollection() is { } col)
+                _penumbra.TryGetModSettings(col.Id, active.DirectoryName, out _, out _, out settings);
+            var cover = _previewCache.GetPreviewPaths(active.DirectoryName).FirstOrDefault();
+            _v3.AddOrUpdateFavoritePiece(slot.ToString(), active.DirectoryName, active.DisplayName, settings, cover);
+            ShowToast($"已收藏到 {SlotLabel(slot)} 单品抽屉", false, 3);
+        }
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (ImGui.SmallButton("脱掉"))
+        {
+            if (_wardrobe.HideSlotOnPlayer(slot)) ShowToast($"已脱掉 {SlotLabel(slot)}", false, 2);
+        }
+        if (active != null && active.OptionGroups != null && active.OptionGroups.Count > 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton(_drawerVariantsOpen ? "变体 ▴" : "变体 ▾")) _drawerVariantsOpen = !_drawerVariantsOpen;
+            if (_drawerVariantsOpen) DrawInlineVariantOptions(active);
+        }
+    }
+
+    private void DrawInlineVariantOptions(ModEntry mod)
+    {
+        ImGui.BeginChild("##InlineVariants", new Vector2(0, Theme.Scale(132f)), true);
+        foreach (var grp in mod.OptionGroups)
+        {
+            if (grp.Options == null || grp.Options.Count == 0) continue;
+            string current = grp.Options[0];
+            if (_v3.State.ModSavedOptions.TryGetValue(mod.DirectoryName, out var saved) && saved.TryGetValue(grp.GroupName, out var values) && values.Count > 0) current = values[0];
+            ImGui.SetNextItemWidth(Theme.Scale(210f));
+            if (ImGui.BeginCombo($"{grp.GroupName}##drawer_opt_{grp.GroupName}", current))
+            {
+                foreach (var option in grp.Options)
+                    if (ImGui.Selectable(option, string.Equals(option, current, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _v3.Mutate(s => { if (!s.ModSavedOptions.TryGetValue(mod.DirectoryName, out var map)) s.ModSavedOptions[mod.DirectoryName] = map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase); map[grp.GroupName] = new List<string> { option }; });
+                        _wardrobe.UpdateActiveTemporarySubOption(mod, grp.GroupName, option, GetCurrentRaceCode(), out var fb);
+                        ShowToast(fb, false, 2);
+                    }
+                ImGui.EndCombo();
+            }
+        }
+        if (_penumbra != null && ImGui.SmallButton("在 Penumbra 中打开")) _penumbra.TryOpenModInPenumbra(mod.DirectoryName, mod.DisplayName);
+        ImGui.EndChild();
+    }
+
+    private void DrawFavoritePieceGrid(EquipSlot slot)
+    {
+        var pieces = _v3.GetFavoritePiecesForSlot(slot.ToString());
+        if (pieces.Count > 12)
+        {
+            ImGui.SetNextItemWidth(-1);
+            ImGui.InputTextWithHint("##FavoritePieceSearch", "搜索收藏单品...", ref _drawerSearch, 64);
+        }
+        var term = _drawerSearch.Trim();
+        var filtered = pieces.Where(p => string.IsNullOrWhiteSpace(term) || p.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase) || p.ModDir.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+        ImGui.BeginChild("##FavoritePieceGrid", new Vector2(0, Theme.Scale(280f)), true);
+        if (filtered.Count == 0)
+        {
+            ImGui.TextColored(Theme.ColMuted, "暂无收藏单品，试穿到喜欢的部位后点上方「收藏这件」");
+        }
+        else
+        {
+            for (int i = 0; i < filtered.Count; i++)
+            {
+                var piece = filtered[i];
+                if (i % 3 != 0) ImGui.SameLine(0, Theme.Scale(6f));
+                ImGui.BeginGroup();
+                ImGui.PushID(piece.Id);
+                var tex = _coverCache.TryGetTexture(piece.CoverImagePath);
+                if (tex != null) ImGui.Image(tex.Handle, Theme.Scale(92f, 92f));
+                else ImGui.Dummy(Theme.Scale(92f, 92f));
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+                {
+                    if (_wardrobe.ApplyFavoritePiece(piece))
+                    {
+                        ShowToast($"已替换 {SlotLabel(slot)}：{piece.DisplayName}", false, 3);
+                        if (!ImGui.IsKeyDown(ImGuiKey.ModShift)) ImGui.CloseCurrentPopup();
+                    }
+                }
+                ImGui.OpenPopupOnItemClick("##FavoritePieceCtx", ImGuiPopupFlags.MouseButtonRight);
+                if (ImGui.BeginPopup("##FavoritePieceCtx"))
+                {
+                    if (ImGui.MenuItem(piece.Pinned ? "取消置顶" : "置顶")) _v3.ToggleFavoritePiecePinned(piece.Id);
+                    if (ImGui.MenuItem("抓拍当前画面为封面"))
+                    {
+                        var mod = _index.GetAllEntriesSnapshot().FirstOrDefault(m => string.Equals(m.DirectoryName, piece.ModDir, StringComparison.OrdinalIgnoreCase));
+                        if (mod != null)
+                        {
+                            _favoriteContextId = piece.Id;
+                            _lastCaptureModDir = piece.ModDir;
+                            bool ok = _autoCapture.StartSingleCapture(mod, out var feedback, WardrobeApplyScope.OutfitSet, alreadyWearing: true);
+                            ShowToast(ok ? "已开始抓拍封面" : feedback, false, 3);
+                        }
+                    }
+                    if (ImGui.MenuItem("移出收藏")) _v3.RemoveFavoritePiece(piece.Id);
+                    ImGui.EndPopup();
+                }
+                ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Theme.Scale(92f));
+                ImGui.TextUnformatted(piece.DisplayName);
+                ImGui.PopTextWrapPos();
+                ImGui.PopID();
+                ImGui.EndGroup();
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    private static string SlotLabel(EquipSlot slot) => slot switch
+    {
+        EquipSlot.Head => "头", EquipSlot.Body => "身", EquipSlot.Hands => "手", EquipSlot.Legs => "腿", EquipSlot.Feet => "脚",
+        EquipSlot.Ears => "耳", EquipSlot.Neck => "颈", EquipSlot.Wrists => "腕", EquipSlot.RFinger => "右戒", EquipSlot.LFinger => "左戒", _ => slot.ToString()
+    };
 
     private void DrawHighResPreviewModal()
     {
