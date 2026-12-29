@@ -55,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WardrobeV3Service _wardrobeV3;
     private readonly ModCoverCache _coverCache;
     private readonly MinimalWardrobeWindow _minimalWardrobeWindow;
+    private string? _penumbraPreviewModDir;
 
     // 防抖配置落盘（避免滑条拖动或连续输入时每帧同步写盘导致 [HITCH]）
     private readonly object _saveConfigLock = new();
@@ -330,6 +331,67 @@ public sealed class Plugin : IDalamudPlugin
                 ImGui.BeginTooltip();
                 ImGui.TextUnformatted(wasIncluded ? "点击从 Mixwell 衣橱移出（不删 Penumbra 文件）" : "将此 Mod 收录到 Mixwell 衣橱");
                 ImGui.EndTooltip();
+            }
+
+            var mod = _indexService.FindByDir(modDirectory) ?? _indexService.GetAllEntriesSnapshot().FirstOrDefault(entry => string.Equals(entry.DirectoryName, modDirectory, StringComparison.OrdinalIgnoreCase));
+            bool wasPreviewing = string.Equals(_penumbraPreviewModDir, modDirectory, StringComparison.OrdinalIgnoreCase);
+            if (mod != null && ModIndexService.IsGlamourerWearable(mod) && !ModIndexService.IsPureWeaponMod(mod))
+            {
+                ImGui.SameLine(0, 6f);
+                if (wasPreviewing)
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColGold);
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Theme.ColCyan);
+                    ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColDarkText);
+                }
+                else
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.16f, 0.19f, 0.90f));
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.24f, 0.23f, 0.27f, 0.95f));
+                    ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColText);
+                }
+
+                if (ImGui.SmallButton(wasPreviewing ? "试穿中##mixwell_pen_try" : "试穿##mixwell_pen_try"))
+                {
+                    if (wasPreviewing)
+                    {
+                        _wardrobe.RestoreBeforeWardrobe(out _);
+                        _penumbraPreviewModDir = null;
+                    }
+                    else
+                    {
+                        var scope = mod.HairIds != null && mod.HairIds.Count > 0 && (mod.VanillaItems == null || mod.VanillaItems.Count == 0)
+                            ? WardrobeApplyScope.Hair
+                            : WardrobeApplyScope.OutfitSet;
+                        if (_wardrobe.ApplyModInScope(mod, scope, null, out var fb, out _))
+                            _penumbraPreviewModDir = modDirectory;
+                        else
+                            _chatGui.PrintError($"[Mixwell] {fb}");
+                    }
+                }
+                ImGui.PopStyleColor(3);
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.BeginTooltip();
+                    ImGui.TextUnformatted(wasPreviewing ? "点击还原试穿前的穿搭" : "临时试穿到角色身上看效果（不改 Penumbra 启用状态）");
+                    ImGui.EndTooltip();
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(_penumbraPreviewModDir) && !string.Equals(_penumbraPreviewModDir, modDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                ImGui.SameLine(0, 6f);
+                if (ImGui.SmallButton("还原##mixwell_pen_restore"))
+                {
+                    _wardrobe.RestoreBeforeWardrobe(out _);
+                    _penumbraPreviewModDir = null;
+                }
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.BeginTooltip();
+                    ImGui.TextUnformatted("还原开始试穿前的穿搭");
+                    ImGui.EndTooltip();
+                }
             }
         }
         catch
