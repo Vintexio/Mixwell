@@ -263,6 +263,8 @@ public sealed class Plugin : IDalamudPlugin
             var job = lp.ClassJob.RowId;
             if (changeType is StateChangeType.Design or StateChangeType.Reset or StateChangeType.Reapply)
                 _presetService.OnGlamourerAutomationStateChanged(job);
+            else if (changeType is StateChangeType.Customize or StateChangeType.EntireCustomize)
+                _wardrobe.MarkActiveCharacterTweaked();
             else
                 _presetService.MarkActivePresetTweaked();
         });

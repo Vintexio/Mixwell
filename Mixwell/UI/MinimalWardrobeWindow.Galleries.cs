@@ -19,6 +19,7 @@ public sealed partial class MinimalWardrobeWindow
     private string? _activeTweakPopoverPresetId;
     private string? _openCharDiffPopoverId;
     private string? _activeCharDiffPopoverId;
+    private bool _openCharacterTweakPopover;
 
     private void DrawSavedGallery(float width, float height)
     {
@@ -137,6 +138,21 @@ public sealed partial class MinimalWardrobeWindow
                         ? card.RaceDisplayName
                         : $"{card.RaceDisplayName} · {card.Note}",
                 }, cardW, cardH);
+                if (isActive && _wardrobe.HasActiveCharacterTweak)
+                {
+                    var cardMin = ImGui.GetItemRectMin();
+                    var badgeSize = Theme.Scale(18f);
+                    var radius = Theme.Scale(4f);
+                    var p = cardMin + new Vector2(cardW - Theme.Scale(25f), Theme.Scale(7f));
+                    ImGui.SetCursorScreenPos(p);
+                    ImGui.InvisibleButton($"##char_tweak_{card.Id}", new Vector2(badgeSize, badgeSize));
+                    bool hovered = ImGui.IsItemHovered();
+                    var dl = ImGui.GetWindowDrawList();
+                    var center = p + new Vector2(radius, radius);
+                    dl.AddCircleFilled(center, Theme.Scale(hovered ? 8.5f : 7f), Theme.HexToU32(Theme.HexGold, hovered ? (byte)0x55 : (byte)0x30));
+                    dl.AddCircleFilled(center, Theme.Scale(4f), Theme.HexToU32(Theme.HexGold, 0xFF));
+                    if (hovered && ImGui.IsItemClicked()) _openCharacterTweakPopover = true;
+                }
                 if (interaction.CardClicked)
                 {
                     _wardrobe.SwitchCharacterCard(card, out var feedback);
@@ -146,6 +162,11 @@ public sealed partial class MinimalWardrobeWindow
                 {
                     if (ImGui.MenuItem($"查看已记底模 ({card.DiffMods.Count})"))
                         _openCharDiffPopoverId = card.Id;
+                    if (isActive && _wardrobe.HasActiveCharacterTweak && ImGui.MenuItem("用当前发型/妆容更新此角色卡"))
+                    {
+                        _wardrobe.UpdateCharacterCardFromCurrent(card, out var fb);
+                        ShowToast(fb);
+                    }
                     if (ImGui.MenuItem("删除角色卡"))
                     {
                         _config.CharacterCards.RemoveAll(c => c.Id == card.Id);
@@ -160,6 +181,7 @@ public sealed partial class MinimalWardrobeWindow
                 ImGui.PopID();
             }
             DrawCharacterDiffPopover();
+            DrawCharacterTweakPopover();
         }
         else
         {
@@ -304,6 +326,33 @@ public sealed partial class MinimalWardrobeWindow
                     if (ImGui.SmallButton($"×##{dm.ModDir}"))
                         _wardrobe.RemoveCharacterCardDiffMod(card, dm.ModDir);
                 }
+            }
+        }
+        ImGui.EndPopup();
+    }
+
+    private void DrawCharacterTweakPopover()
+    {
+        if (_openCharacterTweakPopover)
+        {
+            _openCharacterTweakPopover = false;
+            ImGui.OpenPopup("##char_tweak_pop");
+        }
+        if (!ImGui.BeginPopup("##char_tweak_pop")) return;
+        var card = (_config.CharacterCards ?? new List<CharacterCard>()).FirstOrDefault(c => string.Equals(c.Id, _config.ActiveCharacterCardId, StringComparison.OrdinalIgnoreCase));
+        if (card != null)
+        {
+            if (ImGui.Button("更新到此角色卡（存新发型/妆容）", Theme.Scale(220f, 0f)))
+            {
+                _wardrobe.UpdateCharacterCardFromCurrent(card, out var fb);
+                ShowToast(fb);
+                ImGui.CloseCurrentPopup();
+            }
+            if (ImGui.Button("还原角色卡原发型/妆容", Theme.Scale(220f, 0f)))
+            {
+                _wardrobe.RevertActiveCharacterTweaks(out var fb);
+                ShowToast(fb);
+                ImGui.CloseCurrentPopup();
             }
         }
         ImGui.EndPopup();

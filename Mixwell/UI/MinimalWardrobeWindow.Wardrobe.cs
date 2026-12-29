@@ -175,10 +175,26 @@ public sealed partial class MinimalWardrobeWindow
         bool isHeadOrHair = _activeCustomCategoryId == null && (_activePrimary == "head" || _activePrimary == "hair");
         if (isHeadOrHair)
         {
-            var raceLabel = string.IsNullOrWhiteSpace(currentRace)
-                ? "仅看当前种族可用"
-                : $"仅看当前种族可用（{RaceCatalog.GetRaceDisplayName(currentRace)}）";
-            ImGui.Checkbox(raceLabel, ref _raceCompatibleOnly);
+            var previewLabel = _hairRaceFilter switch
+            {
+                "__ALL__" => "种族：全部",
+                "__CURRENT__" => string.IsNullOrWhiteSpace(currentRace) ? "种族：当前" : $"种族：当前（{RaceCatalog.GetRaceDisplayName(currentRace)}）",
+                _ => $"种族：{RaceCatalog.GetRaceDisplayName(_hairRaceFilter)}",
+            };
+            ImGui.SetNextItemWidth(Theme.Scale(210f));
+            if (ImGui.BeginCombo("##HairRaceFilter", previewLabel))
+            {
+                if (ImGui.Selectable(string.IsNullOrWhiteSpace(currentRace) ? "当前种族" : $"当前种族（{RaceCatalog.GetRaceDisplayName(currentRace)}）", _hairRaceFilter == "__CURRENT__")) _hairRaceFilter = "__CURRENT__";
+                if (ImGui.Selectable("全部种族", _hairRaceFilter == "__ALL__")) _hairRaceFilter = "__ALL__";
+                ImGui.Separator();
+                var raceCodes = allEntries.Where(m => MatchesPrimarySlot(m, _activePrimary))
+                    .SelectMany(m => m.HairIdsByRace?.Keys ?? Enumerable.Empty<string>())
+                    .Select(RaceCatalog.NormalizeRaceCode).Where(c => c.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(c => RaceCatalog.GetRaceDisplayName(c), StringComparer.OrdinalIgnoreCase);
+                foreach (var code in raceCodes)
+                    if (ImGui.Selectable(RaceCatalog.GetRaceDisplayName(code), string.Equals(_hairRaceFilter, code, StringComparison.OrdinalIgnoreCase))) _hairRaceFilter = code;
+                ImGui.EndCombo();
+            }
             ImGui.Spacing();
         }
 
@@ -237,6 +253,8 @@ public sealed partial class MinimalWardrobeWindow
 
         ImGui.PushID(mod.DirectoryName);
         ImGui.BeginGroup();
+        bool dimForRaceHint = isHeadOrHair && _hairRaceFilter != "__CURRENT__" && !string.IsNullOrWhiteSpace(currentRace) && raceIncompatible;
+        if (dimForRaceHint) ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 0.58f);
         var interaction = ModCardWidget.DrawModCard(new ModCardViewModel
         {
             Id = mod.DirectoryName,
@@ -254,6 +272,7 @@ public sealed partial class MinimalWardrobeWindow
             DragPayloadData = mod.DirectoryName,
             EnableDropTarget = _sortMode == 2,
         }, cardW, cardH);
+        if (dimForRaceHint) ImGui.PopStyleVar();
 
         if (!string.IsNullOrWhiteSpace(interaction.DroppedPayloadData) && _sortMode == 2 && visibleOrder != null)
         {
@@ -281,7 +300,10 @@ public sealed partial class MinimalWardrobeWindow
             {
                 var applyScope = _activeCustomCategoryId != null ? WardrobeApplyScope.OutfitSet : scope;
                 if (_wardrobe.ApplyModInScope(mod, applyScope, currentRace, out var fb, out var warn))
+                {
+                    if (isHeadOrHair && _activePrimary == "hair") _wardrobe.MarkActiveCharacterTweaked();
                     ShowToast(string.IsNullOrWhiteSpace(warn) ? fb : $"{fb}（{warn}）", false, 4);
+                }
                 else
                     ShowToast(fb, false, 4);
             }
@@ -399,8 +421,13 @@ public sealed partial class MinimalWardrobeWindow
                 || m.DirectoryName.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
 
-        if (isHeadOrHair && _raceCompatibleOnly && !string.IsNullOrWhiteSpace(currentRace))
-            q = q.Where(m => _wardrobe.IsModCompatibleWithRace(m, scope, currentRace));
+        if (isHeadOrHair)
+        {
+            if (_hairRaceFilter == "__CURRENT__" && !string.IsNullOrWhiteSpace(currentRace))
+                q = q.Where(m => _wardrobe.IsModCompatibleWithRace(m, scope, currentRace));
+            else if (_hairRaceFilter != "__ALL__")
+                q = q.Where(m => _wardrobe.IsModCompatibleWithRace(m, scope, _hairRaceFilter));
+        }
 
         var pinned = _config.PinnedModDirs;
         var customOrder = _v3.State.CustomSortOrder;

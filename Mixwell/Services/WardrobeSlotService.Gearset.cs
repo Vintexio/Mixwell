@@ -402,7 +402,57 @@ public sealed partial class WardrobeSlotService
             _modSource.RedrawSelf();
             feedback = $"已切换角色卡「{target.Name}」。"; return true;
         }
-        finally { _isApplyingCharacterCard = false; }
+        finally { _isApplyingCharacterCard = false; HasActiveCharacterTweak = false; }
+    }
+
+    public bool HasActiveCharacterTweak { get; private set; }
+
+    public void MarkActiveCharacterTweaked()
+    {
+        if (!_isApplyingCharacterCard && !IsApplying && !_isGlaImportPreviewing && !string.IsNullOrWhiteSpace(_config.ActiveCharacterCardId))
+            HasActiveCharacterTweak = true;
+    }
+
+    public bool UpdateCharacterCardFromCurrent(CharacterCard card, out string feedback)
+    {
+        feedback = string.Empty;
+        if (card == null || string.IsNullOrWhiteSpace(card.Id)) { feedback = "找不到这张角色卡。"; return false; }
+        if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法读取当前角色外观。"; return false; }
+        var customize = _appearance.CaptureCustomizeJson(0);
+        if (string.IsNullOrWhiteSpace(customize)) { feedback = "无法读取当前角色的 Customize。"; return false; }
+        card.CustomizeJson = customize;
+        if (RaceCatalog.TryGetRaceCodeFromCustomizeJson(customize, out var parsed))
+        {
+            card.RaceCode = RaceCatalog.NormalizeRaceCode(parsed);
+            card.RaceDisplayName = RaceCatalog.GetRaceDisplayName(card.RaceCode);
+        }
+        card.DiffMods ??= new List<CharacterCardModState>();
+        if (ActiveTemporaryMods.TryGetValue(WardrobeApplyScope.Hair, out var hairDir) && !string.IsNullOrWhiteSpace(hairDir))
+        {
+            var entry = _indexService.GetAllEntriesSnapshot().FirstOrDefault(x => string.Equals(x.DirectoryName, hairDir, StringComparison.OrdinalIgnoreCase));
+            var colId = _modSource.GetCurrentCollection()?.Id ?? Guid.Empty;
+            if (entry != null && colId != Guid.Empty && _modSource.TryGetModSettings(colId, hairDir, out var enabled, out var priority, out var settings))
+            {
+                var mod = card.DiffMods.FirstOrDefault(x => string.Equals(x.ModDir, hairDir, StringComparison.OrdinalIgnoreCase)) ?? new CharacterCardModState { ModDir = hairDir };
+                mod.DisplayName = entry.DisplayName;
+                mod.Enabled = true;
+                mod.Priority = Math.Max(priority, 10);
+                mod.Settings = CloneSettings(settings);
+                if (!card.DiffMods.Contains(mod)) card.DiffMods.Add(mod);
+            }
+        }
+        _config.ActiveCharacterCardId = card.Id;
+        _saveConfig();
+        HasActiveCharacterTweak = false;
+        feedback = $"已用当前发型与妆容更新角色卡「{card.Name}」";
+        return true;
+    }
+
+    public bool RevertActiveCharacterTweaks(out string feedback)
+    {
+        var card = (_config.CharacterCards ?? new List<CharacterCard>()).FirstOrDefault(c => string.Equals(c.Id, _config.ActiveCharacterCardId, StringComparison.OrdinalIgnoreCase));
+        if (card == null) { feedback = "找不到当前角色卡。"; return false; }
+        return SwitchCharacterCard(card, out feedback);
     }
 
     public void RecordActiveCharacterModChange(Guid colId, string modDir)
@@ -568,8 +618,10 @@ public sealed partial class WardrobeSlotService
         {
             _config.ActiveCharacterCardId = card.Id;
             _saveConfig();
+            HasActiveCharacterTweak = false;
         }
         var cplusNote = objectIndex == 0 ? ApplyBoundCustomizeProfile(card) : string.Empty;
+        HasActiveCharacterTweak = false;
         feedback = objectIndex == 0
             ? $"已应用 OC 角色卡「{card.Name}」" + (card.IncludeHair ? "（含发型）。" : "（保留当前发型）。") + cplusNote
             : $"已把 OC 角色卡「{card.Name}」应用到目标 #{objectIndex}。";

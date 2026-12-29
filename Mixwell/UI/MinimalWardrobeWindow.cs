@@ -106,7 +106,7 @@ public sealed partial class MinimalWardrobeWindow : Window
     private int _sortMode; // 0 = 最新导入, 1 = 名称, 2 = 自定义排序
     private int _gridColumns = 3; // 横版默认 3 列；竖版自动 2 列
     private bool _pendingResizeForMode;
-    private bool _raceCompatibleOnly = true;
+    private string _hairRaceFilter = "__CURRENT__";
     private bool _hatVisible = true;
     private bool _batchMode;
     private readonly HashSet<string> _batchSelected = new(StringComparer.OrdinalIgnoreCase);
