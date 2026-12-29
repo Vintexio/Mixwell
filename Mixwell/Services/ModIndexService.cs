@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -78,105 +78,117 @@ public sealed class ModIndexService : IDisposable
 
     private static readonly HashSet<string> PreviewSubdirNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "images", "image", "preview", "previews", "screenshots", "screenshot", "cover", "covers", "thumb", "thumbnails", "预览", "封面"
+        "preview", "previews", "image", "images", "img", "pic", "pics", "cover", "covers", "showcase", "gallery", "photo", "photos", "render", "renders", "screenshots", "screenshot", "thumb", "thumbnails", "预览", "预览图", "效果图", "封面"
     };
 
-    private static readonly string[] TextureMapSuffixes =
+    private static readonly HashSet<string> PreviewBlacklistedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        "_n", "_norm", "_normal", "_normals", "_d", "_diff", "_diffuse", "_m", "_mask", "_multi",
-        "_s", "_spec", "_specular", "_id", "_uv", "_ao", "_rough", "_roughness", "_metal", "_metallic",
-        "_bump", "_height", "_alpha", "_opacity", "_emissive", "_glow", "_basecolor", "_color", "_disp", "_sss", "_subsurface", "_orm", "_arm",
-        "-n", "-norm", "-normal", "-d", "-diff", "-diffuse", "-m", "-mask", "-multi", "-s", "-spec", "-uv", "-ao", "-rough", "-metal", "-bump"
+        "tex", "texture", "textures", "mtrl", "material", "materials", "chara", "vfx", "bg", "ui", "sound", "common", "shader", "uv", "mask", "normal", "multi", "diffuse", "backup", ".git", "node_modules"
     };
 
-    private static readonly HashSet<string> TextureMapExactNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly string[] PreviewHardBlacklistSubstrings =
     {
-        "normal", "normals", "norm", "diffuse", "diff", "mask", "multi", "specular", "spec",
-        "roughness", "rough", "metallic", "metal", "uv", "ao", "bump", "height", "alpha", "opacity", "basecolor"
+        "_n.", "_norm", "_normal", "_m.", "_mask", "_multi", "_d.", "_diff", "_diffuse", "_id.", "_s.", "_spec", "_rough", "_ao.",
+        "uvmap", "wireframe", "atlas", "colormap", "colorset", "watermark", "readme", "patreon", "kofi", "discord", "qrcode"
     };
 
-    private static readonly string[] TextureMapBodyPrefixes =
+    private static readonly HashSet<string> PreviewHardBlacklistWords = new(StringComparer.OrdinalIgnoreCase)
     {
-        "bibo_", "tre_", "gen3_", "tbse_", "yab_", "lavabod_", "body_", "face_", "hair_", "eye_", "skin_"
+        "uv", "icon", "logo", "banner", "credit", "credits", "tos", "terms", "rule", "rules", "qr"
     };
 
-    private static readonly Regex FfxivModelTexIdRegex = new(@"(?:^|[_\-])c\d{4}e\d{4}(?:[_\-]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly char[] PreviewWordSeparators = { '_', '-', '.', ' ', '(', ')', '[', ']', '{', '}', '+' };
 
-    /// <summary>
-    /// 判断图片文件是否是 Mod 真正的预览图：
-    /// 仅接受「明确放在预览子目录（images/preview/covers/预览 等）的图片」或「Mod 根目录中文件名明确包含 preview/cover/thumb/预览/封面 的图片」，
-    /// 并排除法线/UV/遮罩/材质等游戏贴图；没有真实预览图则返回 false（保持空白）。
-    /// </summary>
+    private static readonly string[] PreviewPositiveNameTokens =
+    {
+        "preview", "cover", "main", "front", "showcase", "render", "thumb", "封面", "预览", "主图", "效果"
+    };
+
     public static bool IsLikelyPreviewSourcePath(string? filePath, string? modDirName = null)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return false;
-        var ext = Path.GetExtension(filePath);
-        if (!ImageExtensions.Contains(ext)) return false;
-
-        var stem = Path.GetFileNameWithoutExtension(filePath).Trim();
+        if (string.IsNullOrWhiteSpace(filePath) || !ImageExtensions.Contains(Path.GetExtension(filePath))) return false;
+        var full = Path.GetFullPath(filePath);
+        var stem = Path.GetFileNameWithoutExtension(full).Trim();
         if (stem.Length == 0) return false;
-        var lower = stem.ToLowerInvariant();
-
-        foreach (var suffix in TextureMapSuffixes)
+        var root = ResolveModRoot(full, modDirName);
+        var relative = root != null ? Path.GetRelativePath(root, full) : Path.GetFileName(full);
+        if (root != null && relative.StartsWith("..", StringComparison.Ordinal)) return false;
+        var depth = Math.Max(0, relative.Count(c => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar));
+        if (depth > 3) return false;
+        var relativeDir = Path.GetDirectoryName(relative) ?? string.Empty;
+        var dirSegments = relativeDir.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var segment in dirSegments)
         {
-            if (lower.EndsWith(suffix, StringComparison.Ordinal))
+            if (PreviewBlacklistedDirectories.Contains(segment)) return false;
+            if (PreviewHardBlacklistWords.Contains(segment)) return false;
+        }
+        var lowerName = Path.GetFileName(full).ToLowerInvariant();
+        if (lowerName.Contains("texture", StringComparison.Ordinal) || lowerName.StartsWith("tex_", StringComparison.Ordinal)
+            || lowerName.StartsWith("bibo_", StringComparison.Ordinal) || System.Text.RegularExpressions.Regex.IsMatch(lowerName, @"(?:^|[_-])c\d{4}e\d{4}(?:[_-]|$)", RegexOptions.IgnoreCase))
+            return false;
+        foreach (var token in PreviewHardBlacklistSubstrings)
+        {
+            if (lowerName.Contains(token, StringComparison.Ordinal))
                 return false;
         }
-        if (TextureMapExactNames.Contains(lower))
-            return false;
-
-        if (lower.Contains("_norm", StringComparison.Ordinal) ||
-            lower.Contains("_diff", StringComparison.Ordinal) ||
-            lower.Contains("_mask", StringComparison.Ordinal) ||
-            lower.Contains("_multi", StringComparison.Ordinal) ||
-            lower.Contains("_spec", StringComparison.Ordinal) ||
-            lower.Contains("_uv", StringComparison.Ordinal) ||
-            lower.Contains("_ao", StringComparison.Ordinal) ||
-            lower.Contains("_rough", StringComparison.Ordinal) ||
-            lower.Contains("_metal", StringComparison.Ordinal) ||
-            lower.Contains("_bump", StringComparison.Ordinal) ||
-            lower.Contains("_alpha", StringComparison.Ordinal) ||
-            lower.Contains("_png", StringComparison.Ordinal) ||
-            lower.StartsWith("tex_", StringComparison.Ordinal) ||
-            lower.Contains("normalmap", StringComparison.Ordinal) ||
-            lower.Contains("uvmap", StringComparison.Ordinal) ||
-            lower.Contains("lightmap", StringComparison.Ordinal) ||
-            lower.Contains("shadowmap", StringComparison.Ordinal) ||
-            lower.Contains("colormap", StringComparison.Ordinal) ||
-            lower.Contains("マテリアル", StringComparison.Ordinal) ||
-            FfxivModelTexIdRegex.IsMatch(lower))
+        foreach (var word in stem.Split(PreviewWordSeparators, StringSplitOptions.RemoveEmptyEntries))
         {
-            return false;
-        }
-
-        foreach (var prefix in TextureMapBodyPrefixes)
-        {
-            if (lower.StartsWith(prefix, StringComparison.Ordinal))
+            if (PreviewHardBlacklistWords.Contains(word))
                 return false;
         }
-
-        bool hasPreviewKeyword =
-            lower.Contains("preview", StringComparison.Ordinal) ||
-            lower.Contains("cover", StringComparison.Ordinal) ||
-            lower.Contains("thumb", StringComparison.Ordinal) ||
-            lower.Contains("showcase", StringComparison.Ordinal) ||
-            lower.Contains("banner", StringComparison.Ordinal) ||
-            lower.Contains("预览", StringComparison.Ordinal) ||
-            lower.Contains("封面", StringComparison.Ordinal) ||
-            lower.Contains("展示", StringComparison.Ordinal);
-
-        var parentDir = Path.GetDirectoryName(filePath);
-        var parentName = string.IsNullOrWhiteSpace(parentDir) ? string.Empty : Path.GetFileName(parentDir);
-        bool inPreviewSubdir = !string.IsNullOrWhiteSpace(parentName) && PreviewSubdirNames.Contains(parentName);
-        bool inModRoot = !string.IsNullOrWhiteSpace(parentName)
-            && !string.IsNullOrWhiteSpace(modDirName)
-            && string.Equals(parentName, modDirName, StringComparison.OrdinalIgnoreCase);
-
-        if (inPreviewSubdir) return true;
-        if (inModRoot || string.IsNullOrWhiteSpace(modDirName)) return hasPreviewKeyword;
-        return false;
+        if (lowerName.Contains("normalmap", StringComparison.Ordinal) || lowerName.Contains("lightmap", StringComparison.Ordinal) || lowerName.Contains("shadowmap", StringComparison.Ordinal)) return false;
+        if (root == null) return PreviewPositiveNameTokens.Any(lowerName.Contains);
+        return true;
     }
 
+    public static int ScorePreviewSourcePath(string fullPath, string modDirPath)
+    {
+        if (!IsLikelyPreviewSourcePath(fullPath, modDirPath)) return int.MinValue;
+        var root = Path.GetFullPath(modDirPath);
+        var full = Path.GetFullPath(fullPath);
+        var relative = Path.GetRelativePath(root, full);
+        var depth = Math.Max(0, relative.Count(c => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar));
+        var dir = Path.GetDirectoryName(relative) ?? string.Empty;
+        var dirSegments = dir.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+        var score = depth == 0 ? 300 : 100;
+        if (dirSegments.Any(s => PreviewSubdirNames.Contains(s))) score += 180;
+        var name = Path.GetFileNameWithoutExtension(full).ToLowerInvariant();
+        foreach (var token in PreviewPositiveNameTokens)
+            if (name.Contains(token, StringComparison.Ordinal)) score += 120;
+        score -= depth * 10;
+        return score;
+    }
+
+    private static IEnumerable<string> EnumerateSafePreviewFiles(string root, int maxDepth)
+    {
+        var pending = new Stack<(string Path, int Depth)>();
+        pending.Push((root, 0));
+        while (pending.Count > 0)
+        {
+            var (dir, depth) = pending.Pop();
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir); } catch { continue; }
+            foreach (var file in files) yield return file;
+            if (depth >= maxDepth) continue;
+            IEnumerable<string> dirs;
+            try { dirs = Directory.EnumerateDirectories(dir); } catch { continue; }
+            foreach (var child in dirs)
+                if (!PreviewBlacklistedDirectories.Contains(Path.GetFileName(child))) pending.Push((child, depth + 1));
+        }
+    }
+    private static string? ResolveModRoot(string fullPath, string? modDir)
+    {
+        if (string.IsNullOrWhiteSpace(modDir)) return Path.GetDirectoryName(fullPath);
+        var candidate = Path.GetFullPath(modDir);
+        if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, Path.GetFileName(fullPath)))) return candidate;
+        var current = Path.GetDirectoryName(fullPath);
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            if (string.Equals(Path.GetFileName(current), modDir, StringComparison.OrdinalIgnoreCase)) return current;
+            current = Path.GetDirectoryName(current);
+        }
+        return Directory.Exists(candidate) ? candidate : Path.GetDirectoryName(fullPath);
+    }
     private readonly Configuration _config;
     private readonly IModSourceAdapter _modSource;
     private readonly IReadOnlyList<IModClassifier> _classifiers;
@@ -713,63 +725,33 @@ public sealed class ModIndexService : IDisposable
 
         try
         {
-            foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.TopDirectoryOnly))
+            var candidates = new List<string>();
+            foreach (var file in EnumerateSafePreviewFiles(dirPath, 3))
             {
-                var fileName = Path.GetFileName(file);
+                var relative = Path.GetRelativePath(dirPath, file);
+                var depth = relative.Count(c => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar);
+                if (depth > 3) continue;
                 var ext = Path.GetExtension(file);
-
                 if (ImageExtensions.Contains(ext))
                 {
-                    if (IsLikelyPreviewSourcePath(file, entry.DirectoryName))
-                        entry.DiscoveredEmbeddedImages.Add(file);
+                    if (IsLikelyPreviewSourcePath(file, dirPath)) candidates.Add(file);
                     continue;
                 }
-
-                if (!ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                // 兼容旧版 Penumbra (FileVersion <= 3) 独立 JSON
-                if (fileName.Equals("default_mod.json", StringComparison.OrdinalIgnoreCase))
-                {
-                    ExtractFilesFromModJson(file, replacedPaths);
-                }
-                else if (fileName.StartsWith("group_", StringComparison.OrdinalIgnoreCase))
-                {
-                    ExtractGroupFromJson(file, replacedPaths, entry.OptionGroups);
-                }
+                if (depth != 0 || !ext.Equals(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                var fileName = Path.GetFileName(file);
+                if (fileName.Equals("default_mod.json", StringComparison.OrdinalIgnoreCase)) ExtractFilesFromModJson(file, replacedPaths);
+                else if (fileName.StartsWith("group_", StringComparison.OrdinalIgnoreCase)) ExtractGroupFromJson(file, replacedPaths, entry.OptionGroups);
             }
-
-            // 仅扫描明确用于放预览图的子目录（images / preview / covers / 预览 等），不扫描任意贴图/选项子目录
-            if (entry.DiscoveredEmbeddedImages.Count < 3)
-            {
-                foreach (var subDir in Directory.EnumerateDirectories(dirPath))
-                {
-                    if (entry.DiscoveredEmbeddedImages.Count >= 6) break;
-                    var subName = Path.GetFileName(subDir);
-                    if (!PreviewSubdirNames.Contains(subName)) continue;
-                    try
-                    {
-                        foreach (var subFile in Directory.EnumerateFiles(subDir, "*", SearchOption.TopDirectoryOnly))
-                        {
-                            if (IsLikelyPreviewSourcePath(subFile, entry.DirectoryName))
-                            {
-                                entry.DiscoveredEmbeddedImages.Add(subFile);
-                                if (entry.DiscoveredEmbeddedImages.Count >= 6) break;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // 忽略单个子目录权限错误
-                    }
-                }
-            }
+            entry.DiscoveredEmbeddedImages = candidates
+                .OrderByDescending(p => ScorePreviewSourcePath(p, dirPath))
+                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .Take(8)
+                .ToList();
         }
         catch
         {
             // 忽略单个目录权限错误
         }
-
         // 优先保留 .mdl / .mtrl 路径用于装备部位与 Lumina 反查，防止海量 .tex 占满上限
         // Keep every core model/material path. Limit auxiliary paths to preserve scan performance.
         var corePaths = replacedPaths.Where(IsCoreModelOrMaterialPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();

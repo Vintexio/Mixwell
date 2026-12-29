@@ -38,6 +38,18 @@ public sealed partial class MinimalWardrobeWindow
         }
         if (!ImGui.BeginPopupModal("##HighResCoverPreview", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoTitleBar)) return;
         bool shouldClose = ImGui.IsKeyPressed(ImGuiKey.Escape);
+        if (_highResPreviewPaths.Count > 1)
+        {
+            if (ImGui.IsKeyPressed(ImGuiKey.LeftArrow)) _highResPreviewIndex = (_highResPreviewIndex - 1 + _highResPreviewPaths.Count) % _highResPreviewPaths.Count;
+            if (ImGui.IsKeyPressed(ImGuiKey.RightArrow)) _highResPreviewIndex = (_highResPreviewIndex + 1) % _highResPreviewPaths.Count;
+            _highResPreviewPath = _highResPreviewPaths[_highResPreviewIndex];
+            if (ImGui.SmallButton("< 上一张")) _highResPreviewIndex = (_highResPreviewIndex - 1 + _highResPreviewPaths.Count) % _highResPreviewPaths.Count;
+            ImGui.SameLine();
+            ImGui.TextUnformatted($"{_highResPreviewIndex + 1} / {_highResPreviewPaths.Count}");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("下一张 >")) _highResPreviewIndex = (_highResPreviewIndex + 1) % _highResPreviewPaths.Count;
+            _highResPreviewPath = _highResPreviewPaths[_highResPreviewIndex];
+        }
         var tex = !string.IsNullOrWhiteSpace(_highResPreviewPath) ? _coverCache.TryGetTexture(_highResPreviewPath) : null;
         if (tex != null)
         {
@@ -48,6 +60,25 @@ public sealed partial class MinimalWardrobeWindow
         }
         else ImGui.TextUnformatted("封面图片暂不可用");
         ImGui.Spacing();
+        if (_highResPreviewPaths.Count > 1 && !string.IsNullOrWhiteSpace(_highResPreviewModDir))
+        {
+            if (ImGui.SmallButton("设为默认封面"))
+            {
+                if (_previewCache.SetPreferredPreview(_highResPreviewModDir, _highResPreviewPath ?? string.Empty))
+                {
+                    _coverCache.Invalidate(_highResPreviewPath ?? string.Empty);
+                    var refreshed = _previewCache.GetPreviewPaths(_highResPreviewModDir);
+                    if (refreshed.Count > 0)
+                    {
+                        _highResPreviewPaths = refreshed.ToList();
+                        _highResPreviewIndex = 0;
+                        _highResPreviewPath = _highResPreviewPaths[0];
+                    }
+                    ShowToast("已设为默认封面", false);
+                }
+            }
+            ImGui.SameLine();
+        }
         if (ImGui.SmallButton("关闭 (Esc)")) shouldClose = true;
         if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && !ImGui.IsWindowHovered(ImGuiHoveredFlags.RootAndChildWindows))
             shouldClose = true;

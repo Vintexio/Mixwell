@@ -171,6 +171,9 @@ public sealed partial class MinimalWardrobeWindow : Window
 
     private string? _optionsModDir;
     private string? _highResPreviewPath;
+    private List<string> _highResPreviewPaths = new();
+    private int _highResPreviewIndex;
+    private string? _highResPreviewModDir;
     private bool _highResPreviewOpen;
     private string _toastText = string.Empty;
     private bool _toastShowUndo;
@@ -179,7 +182,17 @@ public sealed partial class MinimalWardrobeWindow : Window
     private void OpenHighResPreview(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
-        _highResPreviewPath = path;
+        OpenHighResPreview(new[] { path }, null);
+    }
+
+    private void OpenHighResPreview(IReadOnlyList<string>? paths, string? modDir)
+    {
+        if (paths == null || paths.Count == 0) return;
+        _highResPreviewPaths = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (_highResPreviewPaths.Count == 0) return;
+        _highResPreviewIndex = 0;
+        _highResPreviewPath = _highResPreviewPaths[0];
+        _highResPreviewModDir = modDir;
         _highResPreviewOpen = true;
     }
 

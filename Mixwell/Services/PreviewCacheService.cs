@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -243,6 +243,22 @@ public sealed class PreviewCacheService : IDisposable
     }
 
     public bool HasAnyPreview(string modDir) => GetPreviewPaths(modDir).Count > 0;
+    public bool SetPreferredPreview(string modDir, string previewPath)
+    {
+        if (string.IsNullOrWhiteSpace(modDir) || string.IsNullOrWhiteSpace(previewPath)) return false;
+        lock (_configLock)
+        {
+            NormalizeConfigLocked();
+            if (!_config.ModPreviewFiles.TryGetValue(modDir, out var list) || list == null) return false;
+            var existing = list.FirstOrDefault(p => string.Equals(NormalizePath(p), NormalizePath(previewPath), StringComparison.OrdinalIgnoreCase));
+            if (existing == null) return false;
+            list.Remove(existing);
+            list.Insert(0, existing);
+            SaveMetaIndexLocked();
+            PersistConfig();
+            return true;
+        }
+    }
 
     /// <summary>
     /// 按 LRU 策略获取 ImGui 可绘制纹理，超出显存上限自动淘汰最久未用的条目。
@@ -331,6 +347,7 @@ public sealed class PreviewCacheService : IDisposable
         try
         {
             using var img = SharpImage.Load(sourceFilePath);
+            if (isEmbedded && (img.Width < 180 || img.Height < 180 || (double)img.Width / img.Height > 3.5 || (double)img.Width / img.Height < 0.28)) return null;
             return SaveResizedImage(modDir, img, sourceKind, slotTag, origin);
         }
         catch (Exception ex)

@@ -12,6 +12,31 @@ namespace Mixwell.Tests;
 
 public sealed class ModIndexServiceTests
 {
+    [Fact]
+    public void PreviewSourcePath_RejectsFalsePositivesAndRanksPreviewNames()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "MixwellPreviewTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var preview = Path.Combine(root, "preview.png");
+            var effect = Path.Combine(root, "效果图", "01.jpg");
+            var showcase = Path.Combine(root, "ColorA", "showcase.webp");
+            Assert.True(ModIndexService.IsLikelyPreviewSourcePath(preview, root));
+            Assert.True(ModIndexService.IsLikelyPreviewSourcePath(effect, root));
+            Assert.True(ModIndexService.IsLikelyPreviewSourcePath(showcase, root));
+            Assert.True(ModIndexService.ScorePreviewSourcePath(preview, root) > ModIndexService.ScorePreviewSourcePath(Path.Combine(root, "ColorA", "generic.jpg"), root));
+            Assert.True(ModIndexService.ScorePreviewSourcePath(effect, root) > ModIndexService.ScorePreviewSourcePath(Path.Combine(root, "ColorA", "generic.jpg"), root));
+            Assert.True(ModIndexService.ScorePreviewSourcePath(showcase, root) > ModIndexService.ScorePreviewSourcePath(Path.Combine(root, "ColorA", "generic.jpg"), root));
+            Assert.False(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "textures", "body_n.png"), root));
+            Assert.False(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "chara", "equipment", "top_m.png"), root));
+            Assert.False(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "tos.png"), root));
+            Assert.False(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "logo.png"), root));
+            Assert.False(ModIndexService.IsLikelyPreviewSourcePath(Path.Combine(root, "uv_map.png"), root));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
     [Theory]
     [InlineData("Bibo+ Dress", "Bibo", "Bibo+")]
     [InlineData("YAB Gothic Top", "Bibo", "YAB")]

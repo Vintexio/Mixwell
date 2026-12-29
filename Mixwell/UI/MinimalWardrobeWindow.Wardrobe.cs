@@ -288,7 +288,7 @@ public sealed partial class MinimalWardrobeWindow
         }
         else if (prevClick && previewPaths.Count > 0)
         {
-            OpenHighResPreview(previewPaths[0]);
+            OpenHighResPreview(previewPaths, mod.DirectoryName);
         }
         else if (moreClick)
         {
