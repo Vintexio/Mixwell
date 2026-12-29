@@ -16,6 +16,8 @@ using Newtonsoft.Json.Linq;
 namespace ModAtlas.Services;
 
 public sealed record GlamourerDesignInspectResult(Guid DesignId, string Name, bool HasCustomize, string? CustomizeJson, string RaceCode, string RaceDisplayName, List<CharacterCardModState> AssociatedMods);
+public sealed record GlamourerOutfitSlotItem(string SlotKey, string SlotLabel, ulong ItemId);
+public sealed record GlamourerOutfitDesignInspectResult(Guid DesignId, string DisplayName, bool HasEquipment, List<GlamourerOutfitSlotItem> EquippedSlots, List<CharacterCardModState> AssociatedMods, string? StateBase64);
 
 /// <summary>
 /// Glamourer IPC 适配层（直接使用 Glamourer.Api.IpcSubscribers，100% 匹配本机 Glamourer SP 1.7.1.6）。
@@ -1177,6 +1179,45 @@ public sealed class GlamourerAdapter : IAppearanceAdapter, IDisposable
             }
         }
         return new GlamourerDesignInspectResult(designId, displayName ?? string.Empty, hasCustomize, customizeJson, raceCode, raceName, mods);
+    }
+
+    public GlamourerOutfitDesignInspectResult? InspectGlamourerOutfitDesign(Guid designId, string displayName)
+    {
+        var encoded = GetGlamourerDesignBase64(designId);
+        var state = GetGlamourerDesignJObject(designId);
+        if (state == null && !TryDecodeStateBase64(encoded, out state)) return null;
+        bool isDesign = IsGlamourerDesignJson(state);
+        var slots = new (string Key, string Label)[] { ("Head", "头部"), ("Body", "上衣"), ("Hands", "手部"), ("Legs", "腿部"), ("Feet", "脚部"), ("Ears", "耳部"), ("Neck", "颈部"), ("Wrists", "腕部"), ("RFinger", "右指"), ("LFinger", "左指") };
+        var equipped = new List<GlamourerOutfitSlotItem>();
+        if (FindProp(state, "Equipment")?.Value is JObject equipment)
+            foreach (var (key, label) in slots)
+            {
+                var obj = FindProp(equipment, key)?.Value as JObject;
+                if (!ShouldApplyDesignField(obj, isDesign)) continue;
+                var token = FindProp(obj, "ItemId")?.Value;
+                if (token is JObject nested) token = FindProp(nested, "Value")?.Value;
+                ulong id = 0;
+                if (token?.Type == JTokenType.Integer) id = token.Value<ulong>(); else ulong.TryParse(token?.ToString(), out id);
+                if (id > 0 && id < 4294960000UL && !(id is >= 10032 and <= 10036) && !(id is >= 9292 and <= 9295)) equipped.Add(new GlamourerOutfitSlotItem(key, label, id));
+            }
+        var mods = new List<CharacterCardModState>();
+        if (FindProp(state, "Mods")?.Value is JArray arr)
+            foreach (var item in arr.OfType<JObject>())
+            {
+                var dir = (string?)FindProp(item, "Directory")?.Value ?? (string?)FindProp(item, "ModDir")?.Value ?? (string?)FindProp(item, "Name")?.Value ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                var settings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                if (FindProp(item, "Settings")?.Value is JObject so) foreach (var p in so.Properties()) settings[p.Name] = p.Value is JArray a ? a.Values<string>().Where(x => x != null).ToList()! : new List<string> { p.Value.ToString() };
+                mods.Add(new CharacterCardModState { ModDir = dir, DisplayName = (string?)FindProp(item, "Name")?.Value ?? dir, Enabled = (bool?)FindProp(item, "Enabled")?.Value ?? true, Priority = (int?)FindProp(item, "Priority")?.Value ?? 0, Settings = settings });
+            }
+        return new GlamourerOutfitDesignInspectResult(designId, displayName ?? string.Empty, equipped.Count > 0, equipped, mods, encoded);
+    }
+
+    public bool ApplyGlamourerDesignEquipment(Guid designId, string? fallbackStateBase64, bool includeWeapon = false, int objectIndex = 0)
+    {
+        if (!string.IsNullOrWhiteSpace(fallbackStateBase64) && ApplyPlayerStateBase64Partial(fallbackStateBase64, includeWeapon, objectIndex)) return true;
+        try { return _applyDesign.Invoke(designId, objectIndex, LockKey, ApplyFlag.Equipment) == GlamourerApiEc.Success; }
+        catch (Exception ex) { _log.Debug($"[Mixwell] ApplyDesign equipment failed: {ex.Message}"); return false; }
     }
 
     public bool TryExtractDesignRequirements(string? stateBase64, out HashSet<ulong> itemIds, out int hairId, out string raceCode)

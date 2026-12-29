@@ -87,8 +87,13 @@ public sealed partial class MinimalWardrobeWindow
             ImGui.SameLine(0, Theme.Scale(10f));
             if (ImGui.SmallButton("+ 保存当前"))
             {
-                _savePresetName = string.Empty;
-                _openSavePresetModal = true;
+                ImGui.OpenPopup("##outfit_add_menu");
+            }
+            if (ImGui.BeginPopup("##outfit_add_menu"))
+            {
+                if (ImGui.MenuItem("保存当前搭配")) { _savePresetName = string.Empty; _openSavePresetModal = true; ImGui.CloseCurrentPopup(); }
+                if (ImGui.MenuItem("从 Glamourer 导入搭配")) { _openGlaOutfitImportModal = true; ImGui.CloseCurrentPopup(); }
+                ImGui.EndPopup();
             }
         }
         else

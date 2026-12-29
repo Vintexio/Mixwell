@@ -125,6 +125,16 @@ public sealed partial class MinimalWardrobeWindow : Window
     private bool _openSavePresetModal;
     private bool _openSaveCardModal;
     private bool _openGlaImportModal;
+    private bool _openGlaOutfitImportModal;
+    private bool _glaOutfitImportModalWasOpen;
+    private string _glaOutfitSearch = string.Empty;
+    private bool _glaOutfitShowAll;
+    private Guid _glaOutfitSelectedDesignId;
+    private GlamourerOutfitDesignInspectResult? _glaOutfitSelectedInspect;
+    private Dictionary<Guid, GlamourerOutfitDesignInspectResult> _glaOutfitDesignCache = new();
+    private Dictionary<string, string?> _glaOutfitSlotSelections = new(StringComparer.OrdinalIgnoreCase);
+    private string _glaOutfitName = string.Empty;
+    private List<string> _glaOutfitMissingMods = new();
     private bool _defaultCardChecked;
     private Guid _glaSelectedDesignId;
     private GlamourerDesignInspectResult? _glaSelectedInspect;

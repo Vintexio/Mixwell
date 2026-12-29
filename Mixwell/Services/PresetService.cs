@@ -57,6 +57,9 @@ public sealed class PresetService : IDisposable
     private DateTime? _pendingJobSwitchAtUtc;
     private DateTime _lastAutomationReapplyUtc = DateTime.MinValue;
     private readonly Queue<DateTime> _automationReapplyHistory = new();
+    public bool IsGlaOutfitImportPreviewing { get; private set; }
+    private string? _preOutfitImportBase64;
+    private readonly List<string> _outfitImportTempMods = new();
 
     /// <summary>自动换装完成后由组合根叠加当前职业绑定的武器（不参与手动整套还原）。</summary>
     public Action<uint>? AfterAutoPresetApplied { get; set; }
@@ -579,6 +582,82 @@ public sealed class PresetService : IDisposable
         return false;
     }
 
+    public void BeginGlamourerOutfitImportPreview()
+    {
+        _preOutfitImportBase64 = _appearance.CapturePlayerStateBase64();
+        _outfitImportTempMods.Clear();
+        IsGlaOutfitImportPreviewing = true;
+    }
+
+    public List<ModEntry> GetCandidateModsForOutfitSlot(ulong itemId)
+    {
+        _indexService.RefreshLivePenumbraStatesAndConflicts();
+        return _indexService.GetAllEntriesSnapshot().Where(m => m != null && IsOutfitMod(m) && m.VanillaItems != null && m.VanillaItems.Any(v => v.ItemId == itemId))
+            .OrderByDescending(m => m.IsEnabled).ThenByDescending(m => m.Priority).ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public Dictionary<string, string?> BuildDefaultSlotModSelections(GlamourerOutfitDesignInspectResult inspect)
+    {
+        var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var slot in inspect.EquippedSlots)
+        {
+            var associated = inspect.AssociatedMods.FirstOrDefault(a => _indexService.FindByDir(a.ModDir) is ModEntry m && IsOutfitMod(m) && m.VanillaItems?.Any(v => v.ItemId == slot.ItemId) == true);
+            var candidate = associated != null ? associated.ModDir : GetCandidateModsForOutfitSlot(slot.ItemId).FirstOrDefault(m => m.IsEnabled)?.DirectoryName;
+            result[slot.SlotKey] = candidate;
+        }
+        return result;
+    }
+
+    public (bool Applied, int ActiveModCount, List<string> MissingAssocMods) PreviewGlamourerOutfitDesign(GlamourerOutfitDesignInspectResult inspect, Dictionary<string, string?> slotModOverrides)
+    {
+        foreach (var dir in _outfitImportTempMods) _modSource.TryRemoveTemporaryModOnPlayer(dir);
+        _outfitImportTempMods.Clear();
+        var missing = new List<string>();
+        var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var assoc in inspect.AssociatedMods.Where(a => a.Enabled))
+        {
+            var mod = _indexService.FindByDir(assoc.ModDir);
+            if (mod == null) { missing.Add(assoc.ModDir); continue; }
+            selected.Add(assoc.ModDir);
+        }
+        foreach (var dir in slotModOverrides.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Cast<string>()) selected.Add(dir);
+        foreach (var dir in selected)
+        {
+            var settings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (_indexService.CurrentCollectionId != Guid.Empty) _modSource.TryGetModSettings(_indexService.CurrentCollectionId, dir, out _, out _, out settings);
+            if (_modSource.TrySetTemporaryModOnPlayer(dir, true, 750, settings)) _outfitImportTempMods.Add(dir);
+        }
+        var applied = (_appearance as GlamourerAdapter)?.ApplyGlamourerDesignEquipment(inspect.DesignId, inspect.StateBase64, false) ?? false;
+        _modSource.RedrawSelf();
+        return (applied, _outfitImportTempMods.Count, missing);
+    }
+
+    public ModPreset? ConfirmImportGlamourerOutfit(GlamourerOutfitDesignInspectResult inspect, string name, Dictionary<string, string?> slotModOverrides, out string feedback)
+    {
+        var state = _appearance.CapturePlayerStateBase64();
+        if (string.IsNullOrWhiteSpace(state)) { feedback = "没能读取当前预览外观。"; return null; }
+        var dirs = new HashSet<string>(slotModOverrides.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Cast<string>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var assoc in inspect.AssociatedMods.Where(a => a.Enabled)) if (_indexService.FindByDir(assoc.ModDir) != null) dirs.Add(assoc.ModDir);
+        var selected = new List<PresetModState>();
+        foreach (var dir in dirs)
+        {
+            var mod = _indexService.FindByDir(dir); if (mod == null) continue;
+            var settings = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase); int priority = 0; bool enabled = true;
+            _modSource.TryGetModSettings(_indexService.CurrentCollectionId, dir, out enabled, out priority, out settings);
+            selected.Add(new PresetModState { ModDir = dir, DisplayName = mod.DisplayName, Enabled = true, Priority = priority, Settings = CloneSettings(settings) });
+        }
+        var preset = new ModPreset { Id = Guid.NewGuid().ToString("N"), Name = string.IsNullOrWhiteSpace(name) ? inspect.DisplayName : name.Trim(), IncludeWeapon = false, GlamourerStateBase64 = state, EnabledMods = selected, CollectionName = _indexService.CurrentCollectionName, IsGlamourerImport = true, IsUserConfirmedMods = true, CreatedAtUtc = DateTime.UtcNow };
+        (_config.Presets ??= new List<ModPreset>()).Insert(0, preset); _saveConfig();
+        EndGlamourerOutfitImportPreview(true); ApplyPreset(preset, out feedback); feedback = $"已导入搭配「{preset.Name}」。"; return preset;
+    }
+
+    public void EndGlamourerOutfitImportPreview(bool keepChanges)
+    {
+        foreach (var dir in _outfitImportTempMods) _modSource.TryRemoveTemporaryModOnPlayer(dir);
+        if (!keepChanges && !string.IsNullOrWhiteSpace(_preOutfitImportBase64)) { _appearance.ApplyPlayerStateBase64Partial(_preOutfitImportBase64, true, 0); _modSource.RedrawSelf(); }
+        _outfitImportTempMods.Clear(); _preOutfitImportBase64 = null; IsGlaOutfitImportPreviewing = false;
+    }
+
     /// <summary>单击整套卡片的入口：先换上 Penumbra 组合并 Redraw，450ms 后再补穿完整 Glamourer 外观。</summary>
     public bool ApplyPreset(ModPreset preset, out string feedback)
     {
@@ -949,6 +1028,7 @@ public sealed class PresetService : IDisposable
 
     public void MarkActivePresetTweaked()
     {
+        if (IsGlaOutfitImportPreviewing) return;
         if (_activePresetId != null && !IsApplying && _pendingApplyBase64 == null && _pendingRestoreBase64 == null)
         {
             HasActivePresetTweak = true;
@@ -981,6 +1061,7 @@ public sealed class PresetService : IDisposable
 
     public void OnGlamourerAutomationStateChanged(uint currentJob)
     {
+        if (IsGlaOutfitImportPreviewing) return;
         var matched = ResolvePresetForJob(currentJob);
         if (matched == null)
         {

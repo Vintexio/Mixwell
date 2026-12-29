@@ -24,6 +24,7 @@ public sealed partial class MinimalWardrobeWindow
         DrawImportModal();
         DrawSettingsModal();
         DrawGlamourerImportModal();
+        DrawGlamourerOutfitImportModal();
         DrawSimplePopups();
     }
 
@@ -158,6 +159,182 @@ public sealed partial class MinimalWardrobeWindow
         {
             _glaImportModalWasOpen = false;
             _wardrobe.EndGlamourerImportPreview(false);
+        }
+    }
+
+    private void RefreshGlamourerOutfitDesignCache()
+    {
+        _glaOutfitDesignCache = new Dictionary<Guid, GlamourerOutfitDesignInspectResult>();
+        if (_appearance is not GlamourerAdapter ga) return;
+        foreach (var d in ga.GetGlamourerDesigns())
+        {
+            var inspected = ga.InspectGlamourerOutfitDesign(d.Id, d.Name);
+            if (inspected != null) _glaOutfitDesignCache[d.Id] = inspected;
+        }
+    }
+
+    private void DrawGlamourerOutfitImportModal()
+    {
+        if (_openGlaOutfitImportModal)
+        {
+            _presetService.BeginGlamourerOutfitImportPreview();
+            RefreshGlamourerOutfitDesignCache();
+            _glaOutfitSelectedDesignId = Guid.Empty;
+            _glaOutfitSelectedInspect = null;
+            _glaOutfitSlotSelections.Clear();
+            _glaOutfitName = string.Empty;
+            _glaOutfitSearch = string.Empty;
+            _glaOutfitMissingMods.Clear();
+            _glaOutfitImportModalWasOpen = true;
+            ImGui.OpenPopup("##GlaOutfitImportModal");
+            _openGlaOutfitImportModal = false;
+        }
+
+        ImGui.SetNextWindowSize(Theme.Scale(680f, 470f), ImGuiCond.Appearing);
+        bool open = true;
+        if (ImGui.BeginPopupModal("##GlaOutfitImportModal", ref open, ImGuiWindowFlags.NoResize))
+        {
+            ImGui.TextColored(Theme.ColCyan, "从 Glamourer 导入衣服搭配");
+            ImGui.TextColored(Theme.ColMuted, "点击左侧设计实时试穿（绝不动脸和头发）；若旧设计只存了装备和染色，可在右侧按部位选回被覆盖的 Mod。");
+            ImGui.Spacing();
+
+            ImGui.SetNextItemWidth(Theme.Scale(360f));
+            ImGui.InputTextWithHint("##gla_outfit_search", "搜索 Glamourer 衣服设计名称...", ref _glaOutfitSearch, 128);
+            ImGui.SameLine(0, Theme.Scale(8f));
+            if (ImGui.Button("刷新##gla_outfit_refresh", Theme.Scale(72f, 0f))) RefreshGlamourerOutfitDesignCache();
+            ImGui.SameLine(0, Theme.Scale(12f));
+            ImGui.Checkbox("显示全部设计（含纯捏脸）", ref _glaOutfitShowAll);
+            ImGui.Spacing();
+
+            float contentH = Theme.Scale(290f);
+            float leftW = Theme.Scale(255f);
+
+            ImGui.BeginChild("##gla_outfit_left", new Vector2(leftW, contentH), true);
+            if (_glaOutfitDesignCache.Count == 0)
+            {
+                ImGui.TextColored(Theme.ColMuted, "未读取到 Glamourer Design。");
+            }
+            else
+            {
+                foreach (var d in _glaOutfitDesignCache.Values.OrderBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!_glaOutfitShowAll && !d.HasEquipment) continue;
+                    if (!string.IsNullOrWhiteSpace(_glaOutfitSearch)
+                        && !d.DisplayName.Contains(_glaOutfitSearch, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string tag = d.HasEquipment ? $"{d.EquippedSlots.Count} 件" : "纯捏脸";
+                    if (ImGui.Selectable($"{d.DisplayName}  [{tag}]##gla_out_{d.DesignId}", _glaOutfitSelectedDesignId == d.DesignId))
+                    {
+                        _glaOutfitSelectedDesignId = d.DesignId;
+                        _glaOutfitSelectedInspect = d;
+                        _glaOutfitName = d.DisplayName;
+                        _glaOutfitSlotSelections = _presetService.BuildDefaultSlotModSelections(d);
+                        var (_, _, missing) = _presetService.PreviewGlamourerOutfitDesign(d, _glaOutfitSlotSelections);
+                        _glaOutfitMissingMods = missing;
+                    }
+                }
+            }
+            ImGui.EndChild();
+
+            ImGui.SameLine(0, Theme.Scale(10f));
+
+            ImGui.BeginChild("##gla_outfit_right", new Vector2(0, contentH), true);
+            if (_glaOutfitSelectedInspect == null)
+            {
+                ImGui.TextColored(Theme.ColMuted, "← 请先在左侧选择一个 Glamourer 衣服设计试穿。");
+            }
+            else if (!_glaOutfitSelectedInspect.HasEquipment)
+            {
+                ImGui.TextColored(Theme.ColMuted, "该 Design 未包含装备数据（可能是纯捏脸角色设计，请去「角色」页导入）。");
+            }
+            else
+            {
+                ImGui.TextColored(Theme.ColCyan, $"部位 Mod 找回（{_glaOutfitSelectedInspect.EquippedSlots.Count} 个部位）");
+                ImGui.Separator();
+                ImGui.Spacing();
+
+                foreach (var slot in _glaOutfitSelectedInspect.EquippedSlots)
+                {
+                    var candidates = _presetService.GetCandidateModsForOutfitSlot(slot.ItemId);
+                    _glaOutfitSlotSelections.TryGetValue(slot.SlotKey, out var selectedDir);
+                    string previewText = string.IsNullOrWhiteSpace(selectedDir)
+                        ? "仅原版装备"
+                        : candidates.FirstOrDefault(m => string.Equals(m.DirectoryName, selectedDir, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? selectedDir;
+
+                    ImGui.AlignTextToFramePadding();
+                    ImGui.TextUnformatted(slot.SlotLabel);
+                    ImGui.SameLine(Theme.Scale(52f));
+                    ImGui.SetNextItemWidth(-1f);
+                    if (ImGui.BeginCombo($"##slot_mod_{slot.SlotKey}", previewText))
+                    {
+                        bool vanillaSel = string.IsNullOrWhiteSpace(selectedDir);
+                        if (ImGui.Selectable("仅原版装备", vanillaSel))
+                        {
+                            _glaOutfitSlotSelections[slot.SlotKey] = null;
+                            var (_, _, missing) = _presetService.PreviewGlamourerOutfitDesign(_glaOutfitSelectedInspect, _glaOutfitSlotSelections);
+                            _glaOutfitMissingMods = missing;
+                        }
+                        foreach (var cand in candidates)
+                        {
+                            bool isSel = string.Equals(selectedDir, cand.DirectoryName, StringComparison.OrdinalIgnoreCase);
+                            string label = cand.IsEnabled ? $"{cand.DisplayName}（当前已开）" : cand.DisplayName;
+                            if (ImGui.Selectable($"{label}##{cand.DirectoryName}", isSel))
+                            {
+                                _glaOutfitSlotSelections[slot.SlotKey] = cand.DirectoryName;
+                                var (_, _, missing) = _presetService.PreviewGlamourerOutfitDesign(_glaOutfitSelectedInspect, _glaOutfitSlotSelections);
+                                _glaOutfitMissingMods = missing;
+                            }
+                        }
+                        ImGui.EndCombo();
+                    }
+                }
+
+                if (_glaOutfitMissingMods.Count > 0)
+                {
+                    ImGui.Spacing();
+                    ImGui.TextColored(Theme.ColGold, $"⚠ 跳过 {_glaOutfitMissingMods.Count} 个已失效旧关联 Mod：{string.Join("、", _glaOutfitMissingMods.Take(3))}");
+                }
+            }
+            ImGui.EndChild();
+
+            ImGui.Spacing();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("搭配名称");
+            ImGui.SameLine(0, Theme.Scale(8f));
+            ImGui.SetNextItemWidth(Theme.Scale(280f));
+            ImGui.InputTextWithHint("##gla_outfit_name", "输入保存的搭配名称...", ref _glaOutfitName, 64);
+
+            ImGui.SameLine(0, Theme.Scale(12f));
+            bool canImport = _glaOutfitSelectedInspect != null && _glaOutfitSelectedInspect.HasEquipment;
+            if (!canImport) ImGui.BeginDisabled();
+            if (ImGui.Button("确认导入为搭配卡", Theme.Scale(145f, 0f)))
+            {
+                var created = _presetService.ConfirmImportGlamourerOutfit(_glaOutfitSelectedInspect!, _glaOutfitName, _glaOutfitSlotSelections, out var fb);
+                ShowToast(fb, false, 4);
+                if (created != null)
+                {
+                    _glaOutfitImportModalWasOpen = false;
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+            if (!canImport) ImGui.EndDisabled();
+
+            ImGui.SameLine(0, Theme.Scale(8f));
+            if (ImGui.Button("取消（还原穿搭）", Theme.Scale(125f, 0f)))
+            {
+                _presetService.EndGlamourerOutfitImportPreview(false);
+                _glaOutfitImportModalWasOpen = false;
+                ImGui.CloseCurrentPopup();
+            }
+
+            ImGui.EndPopup();
+        }
+
+        if (_glaOutfitImportModalWasOpen && (!open || !ImGui.IsPopupOpen("##GlaOutfitImportModal")))
+        {
+            _glaOutfitImportModalWasOpen = false;
+            _presetService.EndGlamourerOutfitImportPreview(false);
         }
     }
 
