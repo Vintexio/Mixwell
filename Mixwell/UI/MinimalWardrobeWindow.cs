@@ -93,6 +93,8 @@ public sealed class MinimalWardrobeWindow : Window
     private readonly Action _saveConfig;
     private readonly Action _openLegacyWindow;
 
+    private const string DragPayloadModCard = "MIXWELL_MOD_CARD";
+
     private string _activePrimary = "all";
     private string? _activeCustomCategoryId;
     private string _activeSubCategory = "全部";
@@ -135,6 +137,8 @@ public sealed class MinimalWardrobeWindow : Window
     private string _savePresetName = string.Empty;
     private bool _savePresetIncludeHair;
     private string _saveCardName = string.Empty;
+    private string _saveCardModFilter = string.Empty;
+    private readonly HashSet<string> _saveCardBoundMods = new(StringComparer.OrdinalIgnoreCase);
     private string _mergeName = string.Empty;
     private bool _mergeHideOriginals = true;
 
@@ -575,6 +579,12 @@ public sealed class MinimalWardrobeWindow : Window
                 _activeCustomCategoryId = cat.Id;
                 _activeSubCategory = "全部";
             }
+            if (ModCardWidget.TryAcceptDropOnLastItem(DragPayloadModCard, out var droppedModDir)
+                && !string.IsNullOrWhiteSpace(droppedModDir))
+            {
+                _v3.SetModInCustomCategory(cat.Id, droppedModDir, true);
+                ShowToast($"已加入分类「{cat.Name}」", true);
+            }
             if (ImGui.BeginPopupContextItem($"##cat_ctx_{cat.Id}"))
             {
                 if (ImGui.MenuItem("重命名")) { _renameCatId = cat.Id; _renameCatName = cat.Name; _openRenameCatModal = true; }
@@ -698,6 +708,7 @@ public sealed class MinimalWardrobeWindow : Window
         float cardH = Theme.Snap(cardW * Theme.CardAspectRatio);
 
         int rows = (cards.Count + cols - 1) / cols;
+        IReadOnlyList<string>? visibleOrder = _sortMode == 2 ? cards.Select(c => c.DirectoryName).ToList() : null;
         var clipper = new ImGuiListClipper();
         clipper.Begin(rows, cardH + gap);
         while (clipper.Step())
@@ -709,7 +720,7 @@ public sealed class MinimalWardrobeWindow : Window
                     int idx = r * cols + c;
                     if (idx >= cards.Count) break;
                     if (c > 0) ImGui.SameLine(0, gap);
-                    DrawModCardItem(cards[idx], scope, currentRace, isHeadOrHair, cardW, cardH);
+                    DrawModCardItem(cards[idx], scope, currentRace, isHeadOrHair, cardW, cardH, visibleOrder);
                 }
             }
         }
@@ -719,7 +730,7 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.EndChild();
     }
 
-    private void DrawModCardItem(ModEntry mod, WardrobeApplyScope scope, string? currentRace, bool isHeadOrHair, float cardW, float cardH)
+    private void DrawModCardItem(ModEntry mod, WardrobeApplyScope scope, string? currentRace, bool isHeadOrHair, float cardW, float cardH, IReadOnlyList<string>? visibleOrder)
     {
         bool isWorn = _wardrobe.ActiveTemporaryMods.Values.Contains(mod.DirectoryName, StringComparer.OrdinalIgnoreCase);
         bool isPicked = _batchSelected.Contains(mod.DirectoryName);
@@ -748,7 +759,16 @@ public sealed class MinimalWardrobeWindow : Window
             HasOptions = hasOptions,
             IsOptionsOpen = string.Equals(_optionsModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase),
             IsRaceIncompatible = raceIncompatible,
+            DragPayloadType = DragPayloadModCard,
+            DragPayloadData = mod.DirectoryName,
+            EnableDropTarget = _sortMode == 2,
         }, cardW, cardH);
+
+        if (!string.IsNullOrWhiteSpace(interaction.DroppedPayloadData) && _sortMode == 2 && visibleOrder != null)
+        {
+            if (_v3.ReorderCustomSortOrder(interaction.DroppedPayloadData, mod.DirectoryName, visibleOrder))
+                ShowToast("已调整自定义排序", true);
+        }
 
         if (interaction.GearClicked)
         {
@@ -1341,10 +1361,7 @@ public sealed class MinimalWardrobeWindow : Window
         {
             ImGui.SetNextItemWidth(-1);
             ImGui.InputText("##SavePresetInput", ref _savePresetName, 64);
-            ImGui.Checkbox("????????", ref _savePresetIncludeHair);
-            ImGui.TextDisabled("角色卡底模绑定（优先级500）");
-            var bindingDirs = new List<string>();
-            foreach (var dir in _config.NewImportedMods.Take(32)) { bool bind = false; if (ImGui.Checkbox("绑定 " + dir, ref bind)) { if (bind) bindingDirs.Add(dir); } }
+            ImGui.Checkbox("同时保存当前发型", ref _savePresetIncludeHair);
             ImGui.Spacing();
             if (ImGui.Button("保存", new Vector2(Theme.Scale(88f), 0)) && !string.IsNullOrWhiteSpace(_savePresetName))
             {
@@ -1357,12 +1374,43 @@ public sealed class MinimalWardrobeWindow : Window
             ImGui.EndPopup();
         }
 
-        if (_openSaveCardModal) { ImGui.OpenPopup("保存当前角色卡##SaveCard"); _openSaveCardModal = false; }
-        ImGui.SetNextWindowSize(Theme.Scale(360f, 140f), ImGuiCond.Appearing);
+        if (_openSaveCardModal)
+        {
+            _saveCardBoundMods.Clear();
+            _saveCardModFilter = string.Empty;
+            ImGui.OpenPopup("保存当前角色卡##SaveCard");
+            _openSaveCardModal = false;
+        }
+        ImGui.SetNextWindowSize(Theme.Scale(420f, 360f), ImGuiCond.Appearing);
         if (ImGui.BeginPopupModal("保存当前角色卡##SaveCard", ImGuiWindowFlags.NoResize))
         {
+            ImGui.TextUnformatted("角色卡名称");
             ImGui.SetNextItemWidth(-1);
             ImGui.InputText("##SaveCardInput", ref _saveCardName, 48);
+            ImGui.Spacing();
+
+            ImGui.TextColored(Theme.ColMuted, $"绑定 500 层底模/面雕（已选 {_saveCardBoundMods.Count} 项，可选）");
+            ImGui.SetNextItemWidth(-1);
+            ImGui.InputTextWithHint("##SaveCardModFilter", "搜索 Penumbra 全库 Mod（面雕/耳尾/底模）...", ref _saveCardModFilter, 64);
+
+            ImGui.BeginChild("##SaveCardModList", new Vector2(-1, Theme.Scale(175f)), true);
+            var term = _saveCardModFilter.Trim();
+            foreach (var entry in _index.GetAllEntriesSnapshot())
+            {
+                if (!string.IsNullOrEmpty(term)
+                    && !entry.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    && !entry.DirectoryName.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool isBound = _saveCardBoundMods.Contains(entry.DirectoryName);
+                if (ImGui.Checkbox($"{entry.DisplayName}##scb_{entry.DirectoryName}", ref isBound))
+                {
+                    if (isBound) _saveCardBoundMods.Add(entry.DirectoryName);
+                    else _saveCardBoundMods.Remove(entry.DirectoryName);
+                }
+            }
+            ImGui.EndChild();
+
             ImGui.Spacing();
             if (ImGui.Button("保存", new Vector2(Theme.Scale(88f), 0)) && !string.IsNullOrWhiteSpace(_saveCardName))
             {
@@ -1374,7 +1422,7 @@ public sealed class MinimalWardrobeWindow : Window
                     RaceDisplayName = string.IsNullOrWhiteSpace(raceCode) ? string.Empty : RaceCatalog.GetRaceDisplayName(raceCode),
                     CustomizeJson = _appearance.CaptureCustomizeJson() ?? string.Empty,
                     IncludeHair = true,
-                    BoundModDirs = bindingDirs,
+                    BoundModDirs = _saveCardBoundMods.ToList(),
                 };
                 _config.CharacterCards.Add(card);
                 _config.ActiveCharacterCardId = card.Id;

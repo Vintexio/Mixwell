@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Text;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Textures.TextureWraps;
@@ -20,6 +21,9 @@ public readonly struct ModCardViewModel
     public bool HasOptions { get; init; }
     public bool IsOptionsOpen { get; init; }
     public bool IsRaceIncompatible { get; init; }
+    public string? DragPayloadType { get; init; }
+    public string? DragPayloadData { get; init; }
+    public bool EnableDropTarget { get; init; }
 }
 
 public readonly struct ModCardInteraction
@@ -27,6 +31,7 @@ public readonly struct ModCardInteraction
     public bool CardClicked { get; init; }
     public bool GearClicked { get; init; }
     public bool Hovered { get; init; }
+    public string? DroppedPayloadData { get; init; }
 }
 
 /// <summary>
@@ -124,6 +129,37 @@ public static class ModCardWidget
         bool cardHovered = ImGui.IsItemHovered();
         bool cardActive = ImGui.IsItemActive();
         bool cardClicked = ImGui.IsItemClicked(ImGuiMouseButton.Left);
+
+        string? droppedPayloadData = null;
+        bool isDropHovered = false;
+        if (!string.IsNullOrEmpty(vm.DragPayloadType) && !string.IsNullOrEmpty(vm.DragPayloadData))
+        {
+            if (ImGui.BeginDragDropSource(ImGuiDragDropFlags.None))
+            {
+                ImGui.SetDragDropPayload(vm.DragPayloadType, Encoding.UTF8.GetBytes(vm.DragPayloadData), ImGuiCond.Once);
+                ImGui.TextUnformatted($"移动：{vm.Title}");
+                ImGui.EndDragDropSource();
+            }
+
+            if (vm.EnableDropTarget && ImGui.BeginDragDropTarget())
+            {
+                var payload = ImGui.AcceptDragDropPayload(
+                    vm.DragPayloadType,
+                    ImGuiDragDropFlags.AcceptBeforeDelivery | ImGuiDragDropFlags.AcceptNoDrawDefaultRect);
+                if (!payload.IsNull)
+                {
+                    var incoming = Encoding.UTF8.GetString(payload[0].DataSpan);
+                    if (!string.IsNullOrWhiteSpace(incoming)
+                        && !string.Equals(incoming, vm.DragPayloadData, StringComparison.OrdinalIgnoreCase))
+                    {
+                        isDropHovered = true;
+                        if (payload.IsDelivery())
+                            droppedPayloadData = incoming;
+                    }
+                }
+                ImGui.EndDragDropTarget();
+            }
+        }
 
         bool gearHovered = false;
         bool gearClicked = false;
@@ -341,11 +377,23 @@ public static class ModCardWidget
             dl.AddRect(drawP0, drawP1, borderCol, rounding, ImDrawFlags.RoundCornersAll, 1.0f);
         }
 
+        if (isDropHovered)
+        {
+            dl.AddRect(drawP0, drawP1, Theme.HexToU32(Theme.HexGold, 0xCC), rounding, ImDrawFlags.RoundCornersAll, 1.5f);
+            float barX = drawP0.X - Theme.Scale(5f);
+            dl.AddLine(
+                Theme.Snap(new Vector2(barX, drawP0.Y + Theme.Scale(8f))),
+                Theme.Snap(new Vector2(barX, drawP1.Y - Theme.Scale(8f))),
+                Theme.HexToU32(Theme.HexGold, 0xF5),
+                Theme.Scale(3f));
+        }
+
         return new ModCardInteraction
         {
             CardClicked = cardClicked && !gearHovered,
             GearClicked = gearClicked,
             Hovered = anyHovered,
+            DroppedPayloadData = droppedPayloadData,
         };
     }
 
@@ -410,6 +458,39 @@ public static class ModCardWidget
         dl.AddText(Theme.Snap(new Vector2(textLeft, p0.Y + (height - ts.Y) * 0.5f)), textCol, displayLabel);
 
         return clicked;
+    }
+
+    /// <summary>
+    /// 在上一个绘制项（如右侧自定义分类项）上接收拖拽载荷，并用暖金玻璃边框替代 ImGui 默认黄框。
+    /// </summary>
+    public static bool TryAcceptDropOnLastItem(string payloadType, out string? payloadData)
+    {
+        payloadData = null;
+        if (!ImGui.BeginDragDropTarget())
+            return false;
+
+        bool delivered = false;
+        var payload = ImGui.AcceptDragDropPayload(
+            payloadType,
+            ImGuiDragDropFlags.AcceptBeforeDelivery | ImGuiDragDropFlags.AcceptNoDrawDefaultRect);
+        if (!payload.IsNull)
+        {
+            var p0 = ImGui.GetItemRectMin();
+            var p1 = ImGui.GetItemRectMax();
+            var dl = ImGui.GetWindowDrawList();
+            float rounding = Theme.Scale(7f);
+            dl.AddRectFilled(p0, p1, Theme.HexToU32(Theme.HexGold, 0x26), rounding, ImDrawFlags.RoundCornersAll);
+            dl.AddRect(p0, p1, Theme.HexToU32(Theme.HexGold, 0xE6), rounding, ImDrawFlags.RoundCornersAll, 1.5f);
+
+            if (payload.IsDelivery())
+            {
+                payloadData = Encoding.UTF8.GetString(payload[0].DataSpan);
+                delivered = !string.IsNullOrWhiteSpace(payloadData);
+            }
+        }
+
+        ImGui.EndDragDropTarget();
+        return delivered;
     }
 
     /// <summary>

@@ -109,7 +109,7 @@ public sealed class WardrobeV3ServiceTests
         }
         finally { Directory.Delete(directory, true); }
     }
-'    [Fact]
+    [Fact]
     public void CustomSortAndCategoryMoveAreAtomic()
     {
         var service = New(out var directory);
@@ -125,7 +125,22 @@ public sealed class WardrobeV3ServiceTests
         }
         finally { Directory.Delete(directory, true); }
     }
-'}
+
+    [Fact]
+    public void ReorderCustomSortOrderInitializesAndSupportsUndo()
+    {
+        var service = New(out var directory);
+        try
+        {
+            Assert.False(service.ReorderCustomSortOrder("a", "a", new[] { "a", "b", "c" }));
+            Assert.True(service.ReorderCustomSortOrder("c", "a", new[] { "a", "b", "c" }));
+            Assert.Equal(new[] { "c", "a", "b" }, service.State.CustomSortOrder);
+            Assert.True(service.Undo());
+            Assert.Empty(service.State.CustomSortOrder);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+}
 
 
 
