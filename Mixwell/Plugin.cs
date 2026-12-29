@@ -236,7 +236,11 @@ public sealed class Plugin : IDalamudPlugin
         _windowSystem.AddWindow(_minimalWardrobeWindow);
 
         if (_modSource is PenumbraAdapter penAdapter)
+        {
             penAdapter.SubscribePostEnabledDraw(DrawPenumbraQuickIncludeButton);
+            penAdapter.SubscribeModSettingChanged((colId, modDir) =>
+                _wardrobe.SyncTemporaryModFromCollectionSettings(colId, modDir));
+        }
 
         _pi.UiBuilder.Draw += _windowSystem.Draw;
         _pi.UiBuilder.OpenMainUi += ToggleMainWindow;

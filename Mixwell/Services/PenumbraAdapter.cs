@@ -37,7 +37,9 @@ public sealed class PenumbraAdapter : IModSourceAdapter
     private readonly GetCollections _getCollections;
     private readonly SetCollectionForObject _setCollectionForObject;
     private readonly ICallGateSubscriber<string, object> _postEnabledDraw;
+    private Luna.EventSubscriber<ModSettingChange, Guid, string, bool>? _modSettingChanged;
     private Action<string>? _postEnabledDrawCallback;
+    private Action<ModSettingChange, Guid, string, bool>? _modSettingChangedCallback;
 
     public bool IsAvailable { get; private set; }
     public string StatusText { get; private set; } = "检测中...";
@@ -65,7 +67,6 @@ public sealed class PenumbraAdapter : IModSourceAdapter
         _getCollections = new GetCollections(_pi);
         _setCollectionForObject = new SetCollectionForObject(_pi);
         _postEnabledDraw = _pi.GetIpcSubscriber<string, object>("Penumbra.PostEnabledDraw");
-
         ProbeAvailability();
     }
 
@@ -368,6 +369,30 @@ public sealed class PenumbraAdapter : IModSourceAdapter
         }
     }
 
+    public void SubscribeModSettingChanged(Action<Guid, string> callback)
+    {
+        try
+        {
+            _modSettingChanged?.Dispose();
+
+            _modSettingChangedCallback = (type, collectionId, modDirectory, _) =>
+            {
+                if (type is ModSettingChange.EnableState
+                    or ModSettingChange.MultiEnableState
+                    or ModSettingChange.Priority
+                    or ModSettingChange.TemporaryMod
+                    or ModSettingChange.TemporarySetting)
+                    return;
+                callback(collectionId, modDirectory);
+            };
+            _modSettingChanged = ModSettingChanged.Subscriber(_pi, _modSettingChangedCallback);
+        }
+        catch (Exception ex)
+        {
+            _log.Debug($"[Mixwell] Penumbra.ModSettingChanged subscription failed: {ex.Message}");
+        }
+    }
+
     public void SubscribePostEnabledDraw(Action<string> callback)
     {
         try
@@ -391,6 +416,12 @@ public sealed class PenumbraAdapter : IModSourceAdapter
             {
                 _postEnabledDraw.Unsubscribe(_postEnabledDrawCallback);
                 _postEnabledDrawCallback = null;
+            }
+            if (_modSettingChangedCallback != null)
+            {
+                _modSettingChanged?.Dispose();
+                _modSettingChanged = null;
+                _modSettingChangedCallback = null;
             }
         }
         catch

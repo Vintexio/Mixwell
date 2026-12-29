@@ -383,7 +383,56 @@ public sealed partial class WardrobeSlotService : IDisposable
         return false;
     }
 
-    /// <summary>A/B 对比：在上一次与当前一次试穿之间来回切换。</summary>
+    /// <summary>Synchronize a mounted temporary mod after its collection settings change in Penumbra.</summary>
+    public void SyncTemporaryModFromCollectionSettings(Guid collectionId, string modDirectory)
+    {
+        if (_sessionDepth > 0 || string.IsNullOrWhiteSpace(modDirectory) || !_modSource.IsAvailable)
+            return;
+
+        try
+        {
+            WardrobeApplyScope? mountedScope = null;
+            foreach (var (scope, dir) in _activeTempMods)
+            {
+                if (string.Equals(dir, modDirectory, StringComparison.OrdinalIgnoreCase))
+                {
+                    mountedScope = scope;
+                    break;
+                }
+            }
+            if (!mountedScope.HasValue) return;
+
+            var colId = collectionId != Guid.Empty ? collectionId : _indexService.CurrentCollectionId;
+            if (colId == Guid.Empty) return;
+
+            var mod = _indexService.FindByDir(modDirectory)
+                      ?? _indexService.GetAllEntriesSnapshot()?.FirstOrDefault(m =>
+                          m != null && string.Equals(m.DirectoryName, modDirectory, StringComparison.OrdinalIgnoreCase));
+            if (mod == null) return;
+
+            if (!_modSource.TryGetModSettings(colId, mod.DirectoryName, out _, out _, out var currentSettings))
+                return;
+            var liveSettings = CloneSettings(currentSettings);
+            var plan = ModActivePathResolver.Resolve(mod, _indexService.LuminaCatalog, liveSettings, null);
+            foreach (var (group, options) in liveSettings)
+                plan.EffectiveSettings[group] = options != null ? new List<string>(options) : new List<string>();
+
+            _modSource.TrySetTemporaryModOnPlayer(
+                mod.DirectoryName, true, ComputeTemporaryPriority(mod), plan.EffectiveSettings);
+            _modSource.RedrawSelf();
+
+            if (plan.HasParsedActivePaths && plan.ActiveVanillaItems.Count > 0)
+            {
+                ApplyScopedAppearance(mod, mountedScope.Value, null, plan.ActiveVanillaItems, out _);
+                ScheduleReapply(mod, mountedScope.Value, null, plan.ActiveVanillaItems);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Debug($"[Mixwell] Failed to sync temporary mod settings for {modDirectory}: {ex.Message}");
+        }
+    }
+
     public bool RevertToPrevious(out string feedback)
     {
         _sessionDepth++;
