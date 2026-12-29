@@ -130,10 +130,12 @@ public sealed partial class MinimalWardrobeWindow : Window
     private string _importSearch = string.Empty;
     private bool _importWearableOnly = true;
     private bool _importShowSkipped;
-    private string _importSlotFilter = "all";
-    private string _importSelectedFolder = "__ALL__";
+    private string _importSelectedFolder = "__RECENT__";
     private IReadOnlyDictionary<string, string> _importPenumbraFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _importExpandedFolders = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _importChecked = new(StringComparer.OrdinalIgnoreCase);
+    private string? _importPreviewModDir;
+    private bool _importDidPreview;
 
     private string _newCatName = string.Empty;
     private string _renameCatId = string.Empty;
@@ -454,11 +456,6 @@ public sealed partial class MinimalWardrobeWindow : Window
 
         if (ImGui.BeginPopup("##HeaderMoreMenu"))
         {
-            if (ImGui.MenuItem(isPortrait ? "切换到横版宽窗" : "切换到竖版贴边模式"))
-                TogglePortraitMode(!isPortrait);
-            if (isCompactWidth && ImGui.MenuItem("我的搭配"))
-                _openPresetsModal = true;
-            ImGui.Separator();
             if (ImGui.BeginMenu("排序方式"))
             {
                 if (ImGui.MenuItem("最新导入", string.Empty, _sortMode == 0)) _sortMode = 0;

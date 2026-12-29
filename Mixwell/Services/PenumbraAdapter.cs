@@ -36,6 +36,8 @@ public sealed class PenumbraAdapter : IModSourceAdapter
     private readonly OpenMainWindow _openMainWindow;
     private readonly GetCollections _getCollections;
     private readonly SetCollectionForObject _setCollectionForObject;
+    private readonly ICallGateSubscriber<string, object> _postEnabledDraw;
+    private Action<string>? _postEnabledDrawCallback;
 
     public bool IsAvailable { get; private set; }
     public string StatusText { get; private set; } = "检测中...";
@@ -62,6 +64,7 @@ public sealed class PenumbraAdapter : IModSourceAdapter
         _openMainWindow = new OpenMainWindow(_pi);
         _getCollections = new GetCollections(_pi);
         _setCollectionForObject = new SetCollectionForObject(_pi);
+        _postEnabledDraw = _pi.GetIpcSubscriber<string, object>("Penumbra.PostEnabledDraw");
 
         ProbeAvailability();
     }
@@ -365,7 +368,33 @@ public sealed class PenumbraAdapter : IModSourceAdapter
         }
     }
 
+    public void SubscribePostEnabledDraw(Action<string> callback)
+    {
+        try
+        {
+            if (_postEnabledDrawCallback != null)
+                _postEnabledDraw.Unsubscribe(_postEnabledDrawCallback);
+            _postEnabledDrawCallback = callback;
+            _postEnabledDraw.Subscribe(callback);
+        }
+        catch (Exception ex)
+        {
+            _log.Debug($"[Mixwell] 订阅 Penumbra.PostEnabledDraw 失败：{ex.Message}");
+        }
+    }
+
     public void Dispose()
     {
+        try
+        {
+            if (_postEnabledDrawCallback != null)
+            {
+                _postEnabledDraw.Unsubscribe(_postEnabledDrawCallback);
+                _postEnabledDrawCallback = null;
+            }
+        }
+        catch
+        {
+        }
     }
 }

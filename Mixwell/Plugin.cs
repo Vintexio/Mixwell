@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
@@ -233,6 +235,9 @@ public sealed class Plugin : IDalamudPlugin
         _windowSystem.AddWindow(_captureOverlayWindow);
         _windowSystem.AddWindow(_minimalWardrobeWindow);
 
+        if (_modSource is PenumbraAdapter penAdapter)
+            penAdapter.SubscribePostEnabledDraw(DrawPenumbraQuickIncludeButton);
+
         _pi.UiBuilder.Draw += _windowSystem.Draw;
         _pi.UiBuilder.OpenMainUi += ToggleMainWindow;
         _pi.UiBuilder.OpenConfigUi += OpenSettingsWindow;
@@ -278,6 +283,55 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private void OpenSettingsWindow() => _settingsWindow.IsOpen = true;
+
+    /// <summary>在 Penumbra 模组详情页启用框下方挂载极轻按钮：随手收录或移出 Mixwell 衣橱。</summary>
+    private void DrawPenumbraQuickIncludeButton(string modDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(modDirectory)) return;
+        try
+        {
+            bool wasIncluded = _wardrobeV3.State.WardrobeIncludedDirs.Contains(modDirectory);
+            ImGui.SameLine(0, 8f);
+            if (wasIncluded)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.22f, 0.20f, 0.16f, 0.90f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.32f, 0.28f, 0.22f, 0.95f));
+                ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColGold);
+            }
+            else
+            {
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.18f, 0.18f, 0.22f, 0.90f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.28f, 0.26f, 0.30f, 0.95f));
+                ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColText);
+            }
+            if (ImGui.SmallButton(wasIncluded ? "✓ 已在 Mixwell 衣橱##mixwell_pen_inc" : "+ 收录到 Mixwell##mixwell_pen_inc"))
+            {
+                if (wasIncluded)
+                {
+                    _wardrobeV3.Mutate(s => s.WardrobeIncludedDirs.Remove(modDirectory));
+                }
+                else
+                {
+                    _wardrobeV3.Mutate(s =>
+                    {
+                        s.WardrobeIncludedDirs.Add(modDirectory);
+                        s.HiddenModDirs.Remove(modDirectory);
+                        s.ArchivedModDirs.Remove(modDirectory);
+                    });
+                }
+            }
+            ImGui.PopStyleColor(3);
+            if (ImGui.IsItemHovered())
+            {
+                ImGui.BeginTooltip();
+                ImGui.TextUnformatted(wasIncluded ? "点击从 Mixwell 衣橱移出（不删 Penumbra 文件）" : "将此 Mod 收录到 Mixwell 衣橱");
+                ImGui.EndTooltip();
+            }
+        }
+        catch
+        {
+        }
+    }
 
     /// <summary>保留原独立插件的 /pdp 命令语义：on/off/compact 直接生效，其余参数打开并切到自动提权页。</summary>
     private void OnDynamicPriorityCommand(string command, string args)

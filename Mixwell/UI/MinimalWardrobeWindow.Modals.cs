@@ -34,6 +34,109 @@ public sealed partial class MinimalWardrobeWindow
         return lastSlash > 0 ? norm[..lastSlash] : string.Empty;
     }
 
+    private static string FormatImportMetaLine(ModEntry mod)
+    {
+        var tags = new List<string>(2);
+        if (mod.HairIds != null && mod.HairIds.Count > 0 && (mod.VanillaItems == null || mod.VanillaItems.Count == 0))
+        {
+            tags.Add("发型");
+        }
+        else if (mod.VanillaItems != null && mod.VanillaItems.Count > 0)
+        {
+            var slotCats = mod.VanillaItems.Select(i => i.EquipSlotCategory).Distinct().ToList();
+            if (slotCats.Count >= 2)
+            {
+                tags.Add("套装");
+            }
+            else
+            {
+                var slotName = mod.VanillaItems[0].SlotName;
+                if (!string.IsNullOrWhiteSpace(slotName))
+                    tags.Add(slotName);
+            }
+        }
+        else if (mod.Categories != null && mod.Categories.Count > 0)
+        {
+            tags.Add(mod.Categories[0]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(mod.Author))
+            tags.Add(mod.Author.Trim());
+
+        if (mod.LastWriteTimeUtc > DateTime.MinValue)
+            tags.Add(mod.LastWriteTimeUtc.ToLocalTime().ToString("MM-dd"));
+
+        return string.Join("  ·  ", tags);
+    }
+
+    private static WardrobeApplyScope ResolveImportPreviewScope(ModEntry mod)
+    {
+        if (mod.HairIds != null && mod.HairIds.Count > 0 && (mod.VanillaItems == null || mod.VanillaItems.Count == 0))
+            return WardrobeApplyScope.Hair;
+        return WardrobeApplyScope.OutfitSet;
+    }
+
+    private void EndImportPreviewIfNeeded(bool keepIfIncluded)
+    {
+        if (!_importDidPreview) return;
+        bool shouldKeep = keepIfIncluded
+            && !string.IsNullOrWhiteSpace(_importPreviewModDir)
+            && _v3.State.WardrobeIncludedDirs.Contains(_importPreviewModDir);
+        if (!shouldKeep)
+            _wardrobe.RestoreBeforeWardrobe(out _);
+        _importPreviewModDir = null;
+        _importDidPreview = false;
+    }
+
+    private void DrawImportFolderNode(
+        string folderPath,
+        int depth,
+        Dictionary<string, List<string>> childrenByParent,
+        Dictionary<string, int> folderCounts)
+    {
+        if (_importWearableOnly && (!folderCounts.TryGetValue(folderPath, out var fc) || fc == 0))
+            return;
+
+        string leaf = depth > 0 ? folderPath[(folderPath.LastIndexOf('/') + 1)..] : folderPath;
+        bool hasChildren = childrenByParent.TryGetValue(folderPath, out var children) && children.Count > 0;
+        bool isExpanded = _importExpandedFolders.Contains(folderPath);
+        bool isSel = string.Equals(_importSelectedFolder, folderPath, StringComparison.OrdinalIgnoreCase);
+
+        float indentPx = depth * Theme.Scale(14f);
+        if (indentPx > 0f) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + indentPx);
+
+        ImGui.PushID($"fnode_{folderPath}");
+        if (hasChildren)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0, 0, 0, 0));
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Theme.ColCardHover);
+            ImGui.PushStyleColor(ImGuiCol.ButtonActive, Theme.ColCardHover);
+            ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColMuted);
+            if (ImGui.SmallButton(isExpanded ? "▾##exp" : "▸##exp"))
+            {
+                if (isExpanded) _importExpandedFolders.Remove(folderPath);
+                else _importExpandedFolders.Add(folderPath);
+            }
+            ImGui.PopStyleColor(4);
+            ImGui.SameLine(0, Theme.Scale(2f));
+        }
+        else
+        {
+            ImGui.Dummy(new Vector2(Theme.Scale(16f), Theme.Scale(1f)));
+            ImGui.SameLine(0, Theme.Scale(2f));
+        }
+
+        if (ImGui.Selectable($"{leaf}##sel", isSel))
+            _importSelectedFolder = folderPath;
+        ImGui.PopID();
+
+        if (hasChildren && isExpanded)
+        {
+            foreach (var child in children!)
+                DrawImportFolderNode(child, depth + 1, childrenByParent, folderCounts);
+        }
+    }
+
     private void DrawImportModal()
     {
         if (_openImportModal)
@@ -41,10 +144,23 @@ public sealed partial class MinimalWardrobeWindow
             ImGui.OpenPopup("从 Penumbra 收录##ImportModal");
             _openImportModal = false;
             _importPenumbraFolders = PenumbraSortOrderReader.ReadFromConfigDirectory(_penumbraConfigDir);
+            _importPreviewModDir = null;
+            _importDidPreview = false;
+            if (string.IsNullOrWhiteSpace(_importSelectedFolder))
+                _importSelectedFolder = "__RECENT__";
         }
         ImGui.SetNextWindowSize(Theme.Scale(880f, 600f), ImGuiCond.Appearing);
         bool open = true;
-        if (!ImGui.BeginPopupModal("从 Penumbra 收录##ImportModal", ref open)) return;
+        if (!ImGui.BeginPopupModal("从 Penumbra 收录##ImportModal", ref open))
+            return;
+
+        if (!open)
+        {
+            EndImportPreviewIfNeeded(keepIfIncluded: false);
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
 
         var all = _index.GetAllEntriesSnapshot();
         var notIncluded = all.Where(m => !_v3.State.WardrobeIncludedDirs.Contains(m.DirectoryName)).ToList();
@@ -54,9 +170,9 @@ public sealed partial class MinimalWardrobeWindow
         ImGui.TextColored(Theme.ColMuted, $"未收录 {notIncluded.Count} 个  ·  可试穿 {wearable.Count} 个  ·  自动跳过非穿搭/武器 {skippedCount} 个");
         ImGui.Spacing();
 
-        // 顶部搜索与过滤行
-        ImGui.SetNextItemWidth(Theme.Scale(260f));
-        ImGui.InputTextWithHint("##ImportSearch", "搜索 Penumbra Mod 名称...", ref _importSearch, 128);
+        // 顶部搜索与过滤行（已移除多余部位筛选胶囊）
+        ImGui.SetNextItemWidth(Theme.Scale(280f));
+        ImGui.InputTextWithHint("##ImportSearch", "搜索 Penumbra Mod 名称或作者...", ref _importSearch, 128);
         ImGui.SameLine();
         ImGui.Checkbox("仅显示可试穿服装", ref _importWearableOnly);
         ImGui.SameLine();
@@ -65,19 +181,6 @@ public sealed partial class MinimalWardrobeWindow
         if (_importShowSkipped)
             ImGui.TextColored(Theme.ColMuted, $"自动跳过动作/音频/UI/特效/纯底模/纯武器共 {skippedCount} 个，取消勾选「仅显示可试穿服装」可手动强收。");
 
-        // 部位筛选胶囊（不含武器）
-        ImGui.Spacing();
-        foreach (var (sKey, sLabel, _, _) in PrimarySlots)
-        {
-            bool activeSlot = _importSlotFilter == sKey;
-            ImGui.PushStyleColor(ImGuiCol.Button, activeSlot ? Theme.ColCyanSoft : Theme.ColSectionBg);
-            ImGui.PushStyleColor(ImGuiCol.Text, activeSlot ? Theme.ColGold : Theme.ColMuted);
-            if (ImGui.SmallButton($"{sLabel}##imp_slot_{sKey}"))
-                _importSlotFilter = sKey;
-            ImGui.PopStyleColor(2);
-            ImGui.SameLine(0, Theme.Scale(4f));
-        }
-        ImGui.NewLine();
         ImGui.Spacing();
 
         var basePool = (_importWearableOnly ? wearable : notIncluded).ToList();
@@ -106,56 +209,98 @@ public sealed partial class MinimalWardrobeWindow
             }
         }
 
-        var candidates = basePool
-            .Where(m =>
-            {
-                if (_importSelectedFolder == "__UNCAT__")
-                    return string.IsNullOrEmpty(folderByMod[m.DirectoryName]);
-                if (_importSelectedFolder != "__ALL__")
-                {
-                    var f = folderByMod[m.DirectoryName];
-                    if (!(f.Equals(_importSelectedFolder, StringComparison.OrdinalIgnoreCase)
-                          || f.StartsWith(_importSelectedFolder + "/", StringComparison.OrdinalIgnoreCase)))
-                        return false;
-                }
-                return true;
-            })
-            .Where(m => _importSlotFilter == "all" || ModIndexService.IsVisibleInSlot(m, _importSlotFilter))
-            .Where(m => string.IsNullOrWhiteSpace(_importSearch)
-                || m.DisplayName.Contains(_importSearch, StringComparison.OrdinalIgnoreCase)
-                || m.DirectoryName.Contains(_importSearch, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(m => m.LastWriteTimeUtc)
-            .ToList();
-
-        float bodyH = Math.Max(Theme.Scale(200f), ImGui.GetContentRegionAvail().Y - Theme.Scale(46f));
-        float treeW = Theme.Scale(220f);
-
-        // 左侧：Penumbra 真实虚拟文件夹树
-        ImGui.BeginChild("##ImportFolderTree", new Vector2(treeW, bodyH), true);
-        if (ImGui.Selectable($"全部文件夹##imp_all", _importSelectedFolder == "__ALL__"))
-            _importSelectedFolder = "__ALL__";
-        if (uncategorizedCount > 0 || !_importWearableOnly)
-        {
-            if (ImGui.Selectable($"未分类##imp_uncat", _importSelectedFolder == "__UNCAT__"))
-                _importSelectedFolder = "__UNCAT__";
-        }
-        var sortedFolders = folderCounts.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
-        foreach (var folderPath in sortedFolders)
+        // 构建可折叠父子树结构
+        var rootFolders = new List<string>();
+        var childrenByParent = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var folderPath in folderCounts.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
         {
             if (_importWearableOnly && (!folderCounts.TryGetValue(folderPath, out var fc) || fc == 0))
                 continue;
-            int depth = folderPath.Count(c => c == '/');
-            string leaf = depth > 0 ? folderPath[(folderPath.LastIndexOf('/') + 1)..] : folderPath;
-            string indent = depth > 0 ? new string(' ', depth * 2) + "└ " : string.Empty;
-            bool isSel = string.Equals(_importSelectedFolder, folderPath, StringComparison.OrdinalIgnoreCase);
-            if (ImGui.Selectable($"{indent}{leaf}##imp_f_{folderPath}", isSel))
-                _importSelectedFolder = folderPath;
+            int slash = folderPath.LastIndexOf('/');
+            if (slash < 0)
+            {
+                rootFolders.Add(folderPath);
+            }
+            else
+            {
+                var parent = folderPath[..slash];
+                if (!childrenByParent.TryGetValue(parent, out var list))
+                {
+                    list = new List<string>();
+                    childrenByParent[parent] = list;
+                }
+                list.Add(folderPath);
+            }
+        }
+
+        var searchTerm = _importSearch.Trim();
+        IEnumerable<ModEntry> filtered = basePool;
+        if (!string.IsNullOrEmpty(searchTerm))
+        {
+            filtered = filtered.Where(m =>
+                m.DisplayName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+                || m.DirectoryName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(m.Author) && m.Author.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (_importSelectedFolder == "__UNCAT__")
+        {
+            filtered = filtered.Where(m => string.IsNullOrEmpty(folderByMod[m.DirectoryName]));
+        }
+        else if (_importSelectedFolder != "__ALL__" && _importSelectedFolder != "__RECENT__")
+        {
+            filtered = filtered.Where(m =>
+            {
+                var f = folderByMod[m.DirectoryName];
+                return f.Equals(_importSelectedFolder, StringComparison.OrdinalIgnoreCase)
+                    || f.StartsWith(_importSelectedFolder + "/", StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        var ordered = filtered.OrderByDescending(m => m.LastWriteTimeUtc);
+        var candidates = (_importSelectedFolder == "__RECENT__" && string.IsNullOrEmpty(searchTerm)
+            ? ordered.Take(50)
+            : ordered).ToList();
+
+        float previewBarH = !string.IsNullOrWhiteSpace(_importPreviewModDir) ? Theme.Scale(34f) : 0f;
+        float bodyH = Math.Max(Theme.Scale(200f), ImGui.GetContentRegionAvail().Y - Theme.Scale(46f) - previewBarH);
+        float treeW = Theme.Scale(224f);
+
+        // 左侧：快捷入口（最近新装 / 未分类根目录 / 全部）+ 默认折叠的 Penumbra 文件夹树
+        ImGui.BeginChild("##ImportFolderTree", new Vector2(treeW, bodyH + previewBarH), true);
+        if (ImGui.Selectable("最近新装（前 50）##imp_recent", _importSelectedFolder == "__RECENT__"))
+            _importSelectedFolder = "__RECENT__";
+        if (ImGui.Selectable($"未分类 / 根目录 ({uncategorizedCount})##imp_uncat", _importSelectedFolder == "__UNCAT__"))
+            _importSelectedFolder = "__UNCAT__";
+        if (ImGui.Selectable($"全部 ({basePool.Count})##imp_all", _importSelectedFolder == "__ALL__"))
+            _importSelectedFolder = "__ALL__";
+
+        if (rootFolders.Count > 0)
+        {
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+            foreach (var root in rootFolders)
+                DrawImportFolderNode(root, 0, childrenByParent, folderCounts);
         }
         ImGui.EndChild();
 
         ImGui.SameLine(0, Theme.Scale(8f));
 
-        // 右侧：高对比勾选框 + 缩略图 + [Pen] 定位按钮
+        // 右侧：预览提示条 + 干净列表（无图不画灰框，部位+作者，行内 [试穿] + [Pen]）
+        ImGui.BeginGroup();
+        if (!string.IsNullOrWhiteSpace(_importPreviewModDir))
+        {
+            var prevName = all.FirstOrDefault(m => string.Equals(m.DirectoryName, _importPreviewModDir, StringComparison.OrdinalIgnoreCase))?.DisplayName
+                ?? _importPreviewModDir;
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Theme.ColGold, $"正在试穿预览：{ModCardWidget.TruncateWithEllipsis(prevName, Theme.Scale(380f))}");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("还原穿搭##imp_restore"))
+                EndImportPreviewIfNeeded(keepIfIncluded: false);
+            ImGui.Spacing();
+        }
+
         ImGui.BeginChild("##ImportList", new Vector2(0, bodyH), true);
         ImGui.PushStyleColor(ImGuiCol.FrameBg, new Vector4(0.18f, 0.18f, 0.21f, 1f));
         ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, new Vector4(0.26f, 0.25f, 0.29f, 1f));
@@ -163,9 +308,10 @@ public sealed partial class MinimalWardrobeWindow
         ImGui.PushStyleColor(ImGuiCol.CheckMark, Theme.ColGold);
         ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1f);
 
-        float rowH = Theme.Scale(44f);
+        float rowH = Theme.Scale(46f);
         float thumbW = Theme.Scale(28f);
         float thumbH = Theme.Scale(36f);
+        var currentRace = GetCurrentRaceCode();
         var clipper = new ImGuiListClipper();
         clipper.Begin(candidates.Count, rowH);
         while (clipper.Step())
@@ -176,46 +322,93 @@ public sealed partial class MinimalWardrobeWindow
                 ImGui.PushID(mod.DirectoryName);
                 float rowStartY = ImGui.GetCursorPosY();
                 bool chk = _importChecked.Contains(mod.DirectoryName);
-                ImGui.SetCursorPosY(rowStartY + Theme.Scale(8f));
+                ImGui.SetCursorPosY(rowStartY + Theme.Scale(10f));
                 if (ImGui.Checkbox("##chk", ref chk))
                 {
                     if (chk) _importChecked.Add(mod.DirectoryName);
                     else _importChecked.Remove(mod.DirectoryName);
                 }
 
-                // 缩略图
-                ImGui.SameLine(0, Theme.Scale(6f));
-                ImGui.SetCursorPosY(rowStartY + Theme.Scale(4f));
+                // 有随包图才显示缩略图（悬停放大），没图不画空灰框
                 var pPaths = _previewCache.GetPreviewPaths(mod.DirectoryName);
                 if (pPaths.Count == 0 && mod.DiscoveredEmbeddedImages.Count > 0)
                     _previewCache.EnsureEmbeddedThumbnailsAsync(mod.DirectoryName, mod.DiscoveredEmbeddedImages);
                 var tex = pPaths.Count > 0 ? _coverCache.TryGetTexture(pPaths[0]) : null;
-                var imgMin = ImGui.GetCursorScreenPos();
-                var imgMax = imgMin + new Vector2(thumbW, thumbH);
-                var rowDl = ImGui.GetWindowDrawList();
                 if (tex != null)
                 {
-                    rowDl.AddImageRounded(tex.Handle, imgMin, imgMax, Vector2.Zero, Vector2.One, 0xFFFFFFFFu, Theme.Scale(4f));
+                    ImGui.SameLine(0, Theme.Scale(6f));
+                    ImGui.SetCursorPosY(rowStartY + Theme.Scale(5f));
+                    var imgMin = ImGui.GetCursorScreenPos();
+                    var imgMax = imgMin + new Vector2(thumbW, thumbH);
+                    ImGui.GetWindowDrawList().AddImageRounded(tex.Handle, imgMin, imgMax, Vector2.Zero, Vector2.One, 0xFFFFFFFFu, Theme.Scale(4f));
+                    ImGui.Dummy(new Vector2(thumbW, thumbH));
+                    if (ImGui.IsItemHovered())
+                    {
+                        ImGui.BeginTooltip();
+                        ImGui.Image(tex.Handle, Theme.Scale(180f, 240f));
+                        ImGui.EndTooltip();
+                    }
                 }
-                else
-                {
-                    rowDl.AddRectFilled(imgMin, imgMax, Theme.HexToU32(0x232227, 0xFF), Theme.Scale(4f));
-                    rowDl.AddRect(imgMin, imgMax, Theme.HexToU32(0xFFFFFF, 0x18), Theme.Scale(4f));
-                }
-                ImGui.Dummy(new Vector2(thumbW, thumbH));
 
-                // 名称 + 日期
+                // 名称 + 次行（部位 · 作者 · 日期）
                 ImGui.SameLine(0, Theme.Scale(8f));
-                ImGui.SetCursorPosY(rowStartY + Theme.Scale(11f));
-                float penBtnW = Theme.Scale(46f);
-                float nameMaxW = Math.Max(Theme.Scale(80f), ImGui.GetContentRegionAvail().X - penBtnW - Theme.Scale(10f));
-                ImGui.TextUnformatted(ModCardWidget.TruncateWithEllipsis($"{mod.DisplayName}  ({mod.LastWriteTimeUtc.ToLocalTime():MM-dd})", nameMaxW));
+                float textX = ImGui.GetCursorPosX();
+                float tryBtnW = Theme.Scale(56f);
+                float penBtnW = _penumbra != null ? Theme.Scale(44f) : 0f;
+                float rightBtnsW = tryBtnW + (penBtnW > 0 ? penBtnW + Theme.Scale(6f) : 0f) + Theme.Scale(12f);
+                float nameMaxW = Math.Max(Theme.Scale(100f), ImGui.GetWindowContentRegionMax().X - textX - rightBtnsW);
+
+                ImGui.SetCursorPos(new Vector2(textX, rowStartY + Theme.Scale(4f)));
+                ImGui.TextUnformatted(ModCardWidget.TruncateWithEllipsis(mod.DisplayName, nameMaxW));
+                var metaLine = FormatImportMetaLine(mod);
+                if (!string.IsNullOrEmpty(metaLine))
+                {
+                    ImGui.SetCursorPos(new Vector2(textX, rowStartY + Theme.Scale(23f)));
+                    ImGui.TextColored(Theme.ColMuted, ModCardWidget.TruncateWithEllipsis(metaLine, nameMaxW));
+                }
+
+                // [试穿] 按钮（临时穿到角色身上看效果，满意再勾）
+                float btnAnchorX = ImGui.GetWindowContentRegionMax().X - tryBtnW - (penBtnW > 0 ? penBtnW + Theme.Scale(6f) : 0f);
+                ImGui.SetCursorPos(new Vector2(Math.Max(textX + Theme.Scale(60f), btnAnchorX), rowStartY + Theme.Scale(10f)));
+                bool wasPreviewing = string.Equals(_importPreviewModDir, mod.DirectoryName, StringComparison.OrdinalIgnoreCase);
+                if (wasPreviewing)
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Button, Theme.ColGold);
+                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Theme.ColCyan);
+                    ImGui.PushStyleColor(ImGuiCol.Text, Theme.ColDarkText);
+                }
+                if (ImGui.SmallButton(wasPreviewing ? "试穿中##try" : "试穿##try"))
+                {
+                    if (wasPreviewing)
+                    {
+                        EndImportPreviewIfNeeded(keepIfIncluded: false);
+                    }
+                    else
+                    {
+                        var scope = ResolveImportPreviewScope(mod);
+                        if (_wardrobe.ApplyModInScope(mod, scope, currentRace, out var fb, out _))
+                        {
+                            _importPreviewModDir = mod.DirectoryName;
+                            _importDidPreview = true;
+                        }
+                        else
+                        {
+                            ShowToast(fb, false, 4);
+                        }
+                    }
+                }
+                if (wasPreviewing) ImGui.PopStyleColor(3);
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.BeginTooltip();
+                    ImGui.TextUnformatted(wasPreviewing ? "点击还原试穿前的穿搭" : "临时穿到身上看效果，满意再勾选收录");
+                    ImGui.EndTooltip();
+                }
 
                 // [Pen] 一键定位到 Penumbra
                 if (_penumbra != null)
                 {
-                    ImGui.SameLine(ImGui.GetWindowContentRegionMax().X - penBtnW);
-                    ImGui.SetCursorPosY(rowStartY + Theme.Scale(9f));
+                    ImGui.SameLine(0, Theme.Scale(6f));
                     if (ImGui.SmallButton("Pen##openpen"))
                         _penumbra.TryOpenModInPenumbra(mod.DirectoryName, mod.DisplayName);
                     if (ImGui.IsItemHovered())
@@ -234,6 +427,7 @@ public sealed partial class MinimalWardrobeWindow
         ImGui.PopStyleVar();
         ImGui.PopStyleColor(4);
         ImGui.EndChild();
+        ImGui.EndGroup();
 
         ImGui.Spacing();
         if (ImGui.Button("全选当前筛选", new Vector2(Theme.Scale(116f), 0)))
@@ -255,16 +449,22 @@ public sealed partial class MinimalWardrobeWindow
                 {
                     s.WardrobeIncludedDirs.Add(d);
                     s.HiddenModDirs.Remove(d);
+                    s.ArchivedModDirs.Remove(d);
                 }
             });
             _v3.AcknowledgePenumbraDirs(all.Select(m => m.DirectoryName));
             _importChecked.Clear();
+            EndImportPreviewIfNeeded(keepIfIncluded: true);
             ShowToast($"已收录 {toAdd.Count} 件衣服到衣橱", true);
             ImGui.CloseCurrentPopup();
         }
         ImGui.PopStyleColor(3);
         ImGui.SameLine();
-        if (ImGui.Button("取消", new Vector2(Theme.Scale(72f), 0))) ImGui.CloseCurrentPopup();
+        if (ImGui.Button("取消", new Vector2(Theme.Scale(72f), 0)))
+        {
+            EndImportPreviewIfNeeded(keepIfIncluded: false);
+            ImGui.CloseCurrentPopup();
+        }
         ImGui.EndPopup();
     }
 
