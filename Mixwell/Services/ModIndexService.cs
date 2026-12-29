@@ -249,6 +249,31 @@ public sealed class ModIndexService : IDisposable
         return (entry.VanillaItems is { Count: > 0 }) || (entry.HairIds is { Count: > 0 });
     }
 
+    public static bool IsPureWeaponMod(ModEntry entry)
+    {
+        if (entry == null) return false;
+        var items = entry.VanillaItems ?? new List<VanillaItemRef>();
+        return (items.Count > 0 && items.All(i => i.EquipSlotCategory is 1 or 2 or 13 or 14))
+            || (items.Count == 0 && (entry.Categories ?? new()).Any(c => c.Contains("武器", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    public static bool IsVisibleInSlot(ModEntry entry, string slot, IReadOnlyDictionary<string, HashSet<string>>? overrides = null)
+    {
+        if (entry == null || string.Equals(slot, "weapon", StringComparison.OrdinalIgnoreCase) || IsPureWeaponMod(entry)) return false;
+        if (overrides != null && overrides.TryGetValue(entry.DirectoryName, out var explicitSlots) && explicitSlots.Count > 0)
+            return explicitSlots.Contains(slot);
+        var items = entry.VanillaItems ?? new List<VanillaItemRef>();
+        var multi = items.Select(i => i.EquipSlotCategory).Distinct().Count() >= 2 || (entry.Categories ?? new()).Any(c => c.Contains("套装", StringComparison.OrdinalIgnoreCase));
+        if (multi && slot is not "all" and not "set") return false;
+        return slot switch
+        {
+            "all" => true, "set" => multi, "body" => items.Any(i => i.EquipSlotCategory == 4),
+            "legs" => items.Any(i => i.EquipSlotCategory == 7), "feet" => items.Any(i => i.EquipSlotCategory == 8),
+            "head" => items.Any(i => i.EquipSlotCategory == 3), "hands" => items.Any(i => i.EquipSlotCategory == 5),
+            "acc" => items.Any(i => i.EquipSlotCategory is 9 or 10 or 11 or 12), "hair" => entry.HairIds is { Count: > 0 }, _ => false,
+        };
+    }
+
     private readonly record struct BodyKeywordHit(int Index, string Family, string SubType);
 
     /// <summary>

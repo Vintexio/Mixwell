@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -96,6 +96,7 @@ public sealed class MinimalWardrobeWindow : Window
     private const string DragPayloadModCard = "MIXWELL_MOD_CARD";
 
     private string _activePrimary = "all";
+    private string _activeGallery = "衣橱";
     private string? _activeCustomCategoryId;
     private string _activeSubCategory = "全部";
     private string _search = string.Empty;
@@ -380,6 +381,19 @@ public sealed class MinimalWardrobeWindow : Window
             ImDrawFlags.RoundCornersAll,
             1f);
         curX += comboW + Theme.Scale(10f);
+        foreach (var gallery in new[] { "衣橱", "搭配", "角色" })
+        {
+            bool selected = string.Equals(_activeGallery, gallery, StringComparison.Ordinal);
+            if (ImGui.Selectable($"{gallery}##gallery_{gallery}", selected, ImGuiSelectableFlags.None, Theme.Scale(46f, 28f)))
+                _activeGallery = gallery;
+            if (selected)
+            {
+                var min = ImGui.GetItemRectMin();
+                var max = ImGui.GetItemRectMax();
+                dl.AddLine(new Vector2(min.X, max.Y - Theme.Scale(2f)), new Vector2(max.X, max.Y - Theme.Scale(2f)), Theme.HexToU32(Theme.HexGold), Theme.Scale(2f));
+            }
+            ImGui.SameLine(0, Theme.Scale(2f));
+        }
 
         float btnGap = Theme.Scale(isCompactWidth ? 4f : 6f);
         float rightGroupW = Theme.Scale(isCompactWidth ? 196f : 306f);
@@ -548,7 +562,8 @@ public sealed class MinimalWardrobeWindow : Window
 
         var included = _v3.State.WardrobeIncludedDirs;
         var hidden = _v3.State.HiddenModDirs;
-        var activeMods = allEntries.Where(m => included.Contains(m.DirectoryName) && !hidden.Contains(m.DirectoryName)).ToList();
+        var archived = _v3.State.ArchivedModDirs;
+        var activeMods = allEntries.Where(m => included.Contains(m.DirectoryName) && !hidden.Contains(m.DirectoryName) && !archived.Contains(m.DirectoryName)).ToList();
 
         float itemW = Math.Max(Theme.Scale(60f), ImGui.GetContentRegionAvail().X);
         bool onRight = _v3.State.SidebarOnRight;
@@ -598,6 +613,16 @@ public sealed class MinimalWardrobeWindow : Window
                 }
                 ImGui.EndPopup();
             }
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        bool archiveActive = string.Equals(_activePrimary, "archive", StringComparison.OrdinalIgnoreCase);
+        if (ModCardWidget.DrawCategoryTab("p_archive", "收纳", archiveActive, itemW, isSecondary: false, icon: null, accentOnRight: onRight))
+        {
+            _activePrimary = "archive";
+            _activeCustomCategoryId = null;
+            _activeSubCategory = "全部";
         }
 
         ImGui.Spacing();
@@ -859,6 +884,15 @@ public sealed class MinimalWardrobeWindow : Window
                 _v3.SetIncluded(mod.DirectoryName, false);
                 ShowToast($"已将「{mod.DisplayName}」移出衣橱", true);
             }
+            if (_v3.IsArchived(mod.DirectoryName))
+            {
+                if (ImGui.MenuItem("移回衣橱")) { _v3.SetArchived(mod.DirectoryName, false); ShowToast($"已将「{mod.DisplayName}」移回衣橱", true); }
+            }
+            else if (ImGui.MenuItem("移入收纳"))
+            {
+                _v3.SetArchived(mod.DirectoryName, true);
+                ShowToast($"已将「{mod.DisplayName}」移入收纳", true);
+            }
             ImGui.EndPopup();
         }
         ImGui.PopID();
@@ -868,18 +902,20 @@ public sealed class MinimalWardrobeWindow : Window
     {
         var included = _v3.State.WardrobeIncludedDirs;
         var hidden = _v3.State.HiddenModDirs;
+        var archived = _v3.State.ArchivedModDirs;
 
         var customCat = _activeCustomCategoryId != null
             ? _v3.State.CustomCategories.FirstOrDefault(c => c.Id == _activeCustomCategoryId && !c.IsDeleted)
             : null;
 
-        IEnumerable<ModEntry> q = all.Where(m => included.Contains(m.DirectoryName) && !hidden.Contains(m.DirectoryName));
+        IEnumerable<ModEntry> q = all.Where(m => included.Contains(m.DirectoryName) && !hidden.Contains(m.DirectoryName)
+            && (string.Equals(_activePrimary, "archive", StringComparison.OrdinalIgnoreCase) ? archived.Contains(m.DirectoryName) : !archived.Contains(m.DirectoryName)));
 
         if (customCat != null)
         {
             q = q.Where(m => customCat.ModDirs.Contains(m.DirectoryName));
         }
-        else if (_activePrimary != "all")
+        else if (_activePrimary != "all" && _activePrimary != "archive")
         {
             q = q.Where(m => MatchesPrimarySlot(m, _activePrimary));
             if (_activeSubCategory != "全部")
@@ -936,7 +972,7 @@ public sealed class MinimalWardrobeWindow : Window
             "hands" => items.Any(i => i.EquipSlotCategory == 5) || cats.Any(c => c.Contains("手")),
             "acc" => items.Any(i => i.EquipSlotCategory is 9 or 10 or 11 or 12) || cats.Any(c => c.Contains("饰品")),
             "hair" => (mod.HairIds != null && mod.HairIds.Count > 0) || cats.Any(c => c.Contains("发型")),
-            "weapon" => items.Any(i => i.EquipSlotCategory is 1 or 2 or 13) || cats.Any(c => c.Contains("武器")),
+            "weapon" => false,
             _ => true,
         };
     }
@@ -1533,6 +1569,8 @@ public sealed class MinimalWardrobeWindow : Window
         ImGui.TextColored(color, text);
     }
 }
+
+
 
 
 

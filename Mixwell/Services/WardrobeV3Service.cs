@@ -1,4 +1,4 @@
-﻿using System; using System.Collections.Generic; using System.IO; using System.Linq; using Newtonsoft.Json; using ModAtlas.Core.Models;
+using System; using System.Collections.Generic; using System.IO; using System.Linq; using Newtonsoft.Json; using ModAtlas.Core.Models;
 namespace ModAtlas.Services;
 public sealed class WardrobeV3Service {
  public WardrobeV3State State {get;} public const int UndoCapacity=20; readonly string path; readonly Stack<string> undo=new();
@@ -18,6 +18,8 @@ public sealed class WardrobeV3Service {
  public WardrobeV3Bundle MergeBundle(string name,IEnumerable<string> dirs,bool hideOriginal){WardrobeV3Bundle b=null!;Mutate(s=>{b=new WardrobeV3Bundle{Name=name,ModDirs=dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),HideOriginalCards=hideOriginal};s.Bundles.Add(b);if(hideOriginal)foreach(var d in b.ModDirs)s.HiddenModDirs.Add(d);});return b;}
  public string ResolveSubcategory(string dir,string text){if(State.SubcategoryOverrides.TryGetValue(dir,out var x))return x;var c=State.CustomCategories.FirstOrDefault(c=>!c.IsDeleted&&c.Keywords.Any(k=>text.Contains(k,StringComparison.OrdinalIgnoreCase)));return c?.Name??string.Empty;}
  public void SetHidden(string dir,bool hidden)=>Mutate(s=>{if(hidden)s.HiddenModDirs.Add(dir);else s.HiddenModDirs.Remove(dir);});
+ public void SetArchived(string modDir,bool archived)=>Mutate(s=>{if(string.IsNullOrWhiteSpace(modDir))return;if(archived){s.ArchivedModDirs.Add(modDir);s.WardrobeIncludedDirs.Add(modDir);}else s.ArchivedModDirs.Remove(modDir);});
+ public bool IsArchived(string modDir)=>State.ArchivedModDirs.Contains(modDir);
  public void SetIncluded(string dir,bool included)=>Mutate(s=>{if(included)s.WardrobeIncludedDirs.Add(dir);else s.WardrobeIncludedDirs.Remove(dir);});
  public WardrobeV3Subcategory AddSubcategory(string parentCategoryId,string name){WardrobeV3Subcategory item=null!;Mutate(state=>{item=new WardrobeV3Subcategory{ParentCategoryId=parentCategoryId,Name=name};state.CustomSubcategories.Add(item);});return item;}
  public bool SetSubcategoryDeleted(string id,bool deleted){var item=State.CustomSubcategories.FirstOrDefault(x=>x.Id==id);if(item==null)return false;Mutate(_=>item.IsDeleted=deleted);return true;}
@@ -27,6 +29,7 @@ public sealed class WardrobeV3Service {
  public void SetSubcategory(string dir,string category)=>Mutate(s=>s.SubcategoryOverrides[dir]=category);
  public void SetSlotVisibility(string dir,string slot,bool visible)=>Mutate(s=>{if(!s.SlotVisibilityOverrides.TryGetValue(dir,out var x))s.SlotVisibilityOverrides[dir]=x=new(); if(visible)x.Add(slot);else x.Remove(slot);});
 }
+
 
 
 
