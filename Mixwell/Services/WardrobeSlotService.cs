@@ -82,6 +82,8 @@ public sealed partial class WardrobeSlotService : IDisposable
     private readonly List<WardrobeHistoryEntry> _history = new();
     private readonly HashSet<EquipSlot> _lockedSlots = new();
     private readonly Dictionary<EquipSlot, string> _lockedSlotActiveMods = new();
+    private readonly Dictionary<EquipSlot, (string Tag, Guid CollectionId, int Priority, string ModDir, Dictionary<string, List<string>> Options)> _isolatedSlots = new();
+    private readonly SlotIsolationBuilder _slotIsolation = new();
     private sealed class TryOnSnapshot
     {
         public Dictionary<WardrobeApplyScope, string> ActiveMods { get; init; } = new();
@@ -145,11 +147,45 @@ public sealed partial class WardrobeSlotService : IDisposable
     public bool ToggleSlotLock(EquipSlot slot)
     {
         CaptureTryOnHistoryBefore();
-        if (!_lockedSlots.Add(slot)) { _lockedSlots.Remove(slot); _lockedSlotActiveMods.Remove(slot); return false; }
-        var active = GetActiveModForSlot(slot); if (!string.IsNullOrWhiteSpace(active?.DirectoryName)) _lockedSlotActiveMods[slot] = active!.DirectoryName;
+        if (!_lockedSlots.Add(slot)) { RemoveIsolatedSlot(slot); _lockedSlots.Remove(slot); _lockedSlotActiveMods.Remove(slot); return false; }
+        var active = GetActiveModForSlot(slot); if (!string.IsNullOrWhiteSpace(active?.DirectoryName)) { _lockedSlotActiveMods[slot] = active!.DirectoryName; TryMountIsolatedSlot(slot, active.DirectoryName, null); }
         return true;
     }
-    public void ClearAllSlotLocks() { _lockedSlots.Clear(); _lockedSlotActiveMods.Clear(); }
+    public void ClearAllSlotLocks() { foreach (var slot in _isolatedSlots.Keys.ToList()) RemoveIsolatedSlot(slot); _lockedSlots.Clear(); _lockedSlotActiveMods.Clear(); }
+
+    public IReadOnlyList<IsolatedSlotMount> GetActiveIsolatedSlotsSnapshot() => _isolatedSlots.Select(x => new IsolatedSlotMount { SlotKey = x.Key.ToString(), ModDir = x.Value.ModDir, OptionSnapshot = CloneSettings(x.Value.Options) }).ToList();
+
+    public void RestoreIsolatedSlots(IReadOnlyList<IsolatedSlotMount>? mounts)
+    {
+        foreach (var slot in _isolatedSlots.Keys.ToList()) RemoveIsolatedSlot(slot);
+        if (mounts == null) return;
+        foreach (var mount in mounts)
+            if (Enum.TryParse<EquipSlot>(mount.SlotKey, true, out var slot)) TryMountIsolatedSlot(slot, mount.ModDir, mount.OptionSnapshot);
+    }
+
+    private void RemoveIsolatedSlot(EquipSlot slot)
+    {
+        if (_isolatedSlots.TryGetValue(slot, out var active))
+        {
+            _modSource.TryRemoveSlotTemporaryMod(active.Tag, active.CollectionId, active.Priority);
+            _isolatedSlots.Remove(slot);
+        }
+    }
+
+    private bool TryMountIsolatedSlot(EquipSlot slot, string modDir, Dictionary<string, List<string>>? options)
+    {
+        var col = _modSource.GetCurrentCollection()?.Id ?? Guid.Empty;
+        if (col == Guid.Empty || string.IsNullOrWhiteSpace(modDir)) return false;
+        var resolved = _slotIsolation.Resolve(modDir, options);
+        var filtered = SlotIsolationBuilder.FilterSlotFiles(resolved, slot);
+        if (!filtered.Keys.Any(x => x.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))) return false;
+        var priority = WardrobeSafetyPolicy.ClothingBasePriority + 25;
+        var tag = $"Mixwell_Slot_{slot}";
+        RemoveIsolatedSlot(slot);
+        if (!_modSource.TryAddSlotTemporaryMod(tag, col, filtered, string.Empty, priority)) return false;
+        _isolatedSlots[slot] = (tag, col, priority, modDir, CloneSettings(options));
+        return true;
+    }
     public ModEntry? GetActiveModForSlot(EquipSlot slot)
     {
         if (_lockedSlotActiveMods.TryGetValue(slot, out var lockedDir)) return _indexService.FindByDir(lockedDir);
@@ -194,7 +230,7 @@ public sealed partial class WardrobeSlotService : IDisposable
     public bool HideSlotOnPlayer(EquipSlot slot)
     {
         var before=CaptureTryOnSnapshot(); if (!_appearance.IsAvailable || !_appearance.TryHideEquipmentSlot(slot)) return false;
-        var scope=SlotToScope(slot); if (scope.HasValue) _activeTempMods.Remove(scope.Value); _lockedSlotActiveMods.Remove(slot); RecordTryOnHistory(before); SyncActiveSlotConfig(); return true;
+        RemoveIsolatedSlot(slot); var scope=SlotToScope(slot); if (scope.HasValue) _activeTempMods.Remove(scope.Value); _lockedSlotActiveMods.Remove(slot); RecordTryOnHistory(before); SyncActiveSlotConfig(); return true;
     }
 
     public bool ApplyFavoritePiece(FavoriteSlotPiece piece)
@@ -206,7 +242,8 @@ public sealed partial class WardrobeSlotService : IDisposable
         if (!_modSource.IsAvailable || !_appearance.IsAvailable) return false;
         EnsureSessionBaseline(out _);
         var settings = piece.OptionSnapshot.Count > 0 ? CloneSettings(piece.OptionSnapshot) : new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        _modSource.TrySetTemporaryModOnPlayer(piece.ModDir, true, ComputeTemporaryPriority(mod), settings);
+        if (!TryMountIsolatedSlot(slot.Value, piece.ModDir, settings))
+            _modSource.TrySetTemporaryModOnPlayer(piece.ModDir, true, ComputeTemporaryPriority(mod), settings);
         var targetItem = mod.VanillaItems.FirstOrDefault(item => item != null && item.ItemId != 0 && MatchesExactEquipSlot(slot.Value, item.EquipSlotCategory))
                          ?? mod.VanillaItems.FirstOrDefault(item => item != null && item.ItemId != 0 && IsEquipmentSlotAllowed(scope.Value, item.EquipSlotCategory));
         if (targetItem != null && _appearance.EquipItemOnPlayer(targetItem.ItemId, targetItem.EquipSlotCategory))
@@ -753,7 +790,10 @@ public sealed partial class WardrobeSlotService : IDisposable
         }
         _activeTempMods.Remove(scope);
         _activeTempPriorities.Remove(scope);
-        if (!_activeTempMods.Values.Contains(dir, StringComparer.OrdinalIgnoreCase)
+        var isolatedSlot = scope switch { WardrobeApplyScope.Head => (EquipSlot?)EquipSlot.Head, WardrobeApplyScope.Body => EquipSlot.Body, WardrobeApplyScope.Hands => EquipSlot.Hands, WardrobeApplyScope.Legs => EquipSlot.Legs, WardrobeApplyScope.Feet => EquipSlot.Feet, _ => null };
+        bool wasIsolated = isolatedSlot.HasValue && _isolatedSlots.ContainsKey(isolatedSlot.Value);
+        if (isolatedSlot.HasValue) RemoveIsolatedSlot(isolatedSlot.Value);
+        if (!wasIsolated && !_activeTempMods.Values.Contains(dir, StringComparer.OrdinalIgnoreCase)
             && !_activeCardBaseMods.Contains(dir, StringComparer.OrdinalIgnoreCase))
         {
             _modSource.TryRemoveTemporaryModOnPlayer(dir);
@@ -1262,6 +1302,7 @@ public sealed partial class WardrobeSlotService : IDisposable
     private int RemoveAllTemporaryLayers()
     {
         int warnings = 0;
+        foreach (var slot in _isolatedSlots.Keys.ToList()) RemoveIsolatedSlot(slot);
         foreach (var dir in _activeTempMods.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList())
         {
             if (!_modSource.IsAvailable) { warnings++; continue; }
@@ -1370,6 +1411,7 @@ public sealed partial class WardrobeSlotService : IDisposable
 
     public void Dispose()
     {
+        foreach (var slot in _isolatedSlots.Keys.ToList()) RemoveIsolatedSlot(slot);
         _pendingReapply = PendingReapply.None;
         _appliedTargetBindingKeys.Clear();
         RestorePenumbraUnlockedModState();

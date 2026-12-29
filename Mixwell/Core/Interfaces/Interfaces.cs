@@ -35,6 +35,8 @@ public interface IModSourceAdapter : IDisposable
     // ---- Stage 1：Penumbra 玩家临时层（统一衣橱会话） ----
     /// <summary>给当前玩家（objectIndex=0）挂载/更新一个临时 Mod；settings 为空时继承 Mod 当前选项。</summary>
     bool TrySetTemporaryModOnPlayer(string modDir, bool enabled, int priority, Dictionary<string, List<string>>? settings = null);
+    bool TryAddSlotTemporaryMod(string tag, Guid collectionId, Dictionary<string, string> filePaths, string manipString, int priority) => false;
+    bool TryRemoveSlotTemporaryMod(string tag, Guid collectionId, int priority) => false;
     /// <summary>移除当前玩家身上的指定临时 Mod。</summary>
     bool TryRemoveTemporaryModOnPlayer(string modDir);
     /// <summary>移除当前玩家身上的全部 ModAtlas 临时 Mod。</summary>

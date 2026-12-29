@@ -22,6 +22,8 @@ public sealed class PresetService : IDisposable
     private readonly AutoCaptureService _autoCapture;
     private readonly IPluginLog _log;
     private readonly Action _saveConfig;
+    private WardrobeSlotService? _wardrobe;
+    public void AttachWardrobe(WardrobeSlotService wardrobe) => _wardrobe = wardrobe;
 
     private sealed class ModStateBackup
     {
@@ -184,6 +186,7 @@ public sealed class PresetService : IDisposable
             CreatedAtUtc = DateTime.UtcNow,
             IsFavorite = false,
             HeelOffset = CaptureCurrentHeelOffset(),
+            IsolatedSlotMounts = _wardrobe?.GetActiveIsolatedSlotsSnapshot()?.ToList(),
         };
         foreach (var mod in _indexService.GetSnapshot())
         {
@@ -685,6 +688,11 @@ public sealed class PresetService : IDisposable
         if (_autoCapture.IsRunning) { feedback = "正在拍图或散件试穿，请稍候再应用。"; return false; }
         if (_capturePresetId != null) { feedback = "正在给新搭配拍全身封面，拍完再应用。"; return false; }
         if (!_appearance.IsAvailable) { feedback = "Glamourer 未连接，无法应用整套外观。"; return false; }
+        if (objectIndex == 0)
+        {
+            _wardrobe?.ClearAllSlotLocks();
+            if (preset.IsolatedSlotMounts is { Count: > 0 }) _wardrobe?.RestoreIsolatedSlots(preset.IsolatedSlotMounts);
+        }
         bool ok = _appearance.ApplyPlayerStateBase64(preset.GlamourerStateBase64, objectIndex);
         feedback = ok ? string.Empty : "Glamourer 拒绝了这次目标应用（目标可能已离开或不受支持）";
         _log.Information($"[Mixwell] [衣橱] ApplyPresetToObject '{preset.Name}' target={objectIndex} ok={ok}");

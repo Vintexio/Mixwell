@@ -143,6 +143,15 @@ public class ModPreset
 
     /// <summary>鏃х増鎵嬪姩棰勮缁撴瀯锛屼繚鐣欎互鍏煎鍘嗗彶閰嶇疆銆?/summary>
     public Dictionary<string, ModPresetItem> Mods { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<IsolatedSlotMount>? IsolatedSlotMounts { get; set; }
+}
+
+[Serializable]
+public sealed class IsolatedSlotMount
+{
+    public string SlotKey { get; set; } = string.Empty;
+    public string ModDir { get; set; } = string.Empty;
+    public Dictionary<string, List<string>> OptionSnapshot { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 [Serializable]

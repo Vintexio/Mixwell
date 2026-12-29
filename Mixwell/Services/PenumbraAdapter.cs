@@ -33,6 +33,8 @@ public sealed class PenumbraAdapter : IModSourceAdapter
     private readonly SetTemporaryModSettingsPlayer _setTempModSettingsPlayer;
     private readonly RemoveTemporaryModSettingsPlayer _removeTempModSettingsPlayer;
     private readonly RemoveAllTemporaryModSettingsPlayer _removeAllTempModSettingsPlayer;
+    private readonly AddTemporaryMod _addTemporaryMod;
+    private readonly RemoveTemporaryMod _removeTemporaryMod;
     private readonly OpenMainWindow _openMainWindow;
     private readonly GetCollections _getCollections;
     private readonly SetCollectionForObject _setCollectionForObject;
@@ -63,6 +65,8 @@ public sealed class PenumbraAdapter : IModSourceAdapter
         _setTempModSettingsPlayer = new SetTemporaryModSettingsPlayer(_pi);
         _removeTempModSettingsPlayer = new RemoveTemporaryModSettingsPlayer(_pi);
         _removeAllTempModSettingsPlayer = new RemoveAllTemporaryModSettingsPlayer(_pi);
+        _addTemporaryMod = new AddTemporaryMod(_pi);
+        _removeTemporaryMod = new RemoveTemporaryMod(_pi);
         _openMainWindow = new OpenMainWindow(_pi);
         _getCollections = new GetCollections(_pi);
         _setCollectionForObject = new SetCollectionForObject(_pi);
@@ -259,6 +263,32 @@ public sealed class PenumbraAdapter : IModSourceAdapter
             _log.Warning($"[Mixwell] 设置临时 Mod 异常 ({modDir})：{ex.Message}");
             return false;
         }
+    }
+
+    public bool TryAddSlotTemporaryMod(string tag, Guid collectionId, Dictionary<string, string> filePaths, string manipString, int priority)
+    {
+        if (!IsAvailable || string.IsNullOrWhiteSpace(tag) || collectionId == Guid.Empty || filePaths == null || filePaths.Count == 0) return false;
+        try
+        {
+            var ec = _addTemporaryMod.Invoke(tag, collectionId, filePaths, manipString ?? string.Empty, priority);
+            if (ec == PenumbraApiEc.Success || ec == PenumbraApiEc.NothingChanged) return true;
+            _log.Warning($"[Mixwell] slot temporary add returned {ec} ({tag})");
+        }
+        catch (Exception ex) { _log.Warning($"[Mixwell] slot temporary add failed ({tag}): {ex.Message}"); }
+        return false;
+    }
+
+    public bool TryRemoveSlotTemporaryMod(string tag, Guid collectionId, int priority)
+    {
+        if (!IsAvailable || string.IsNullOrWhiteSpace(tag) || collectionId == Guid.Empty) return false;
+        try
+        {
+            var ec = _removeTemporaryMod.Invoke(tag, collectionId, priority);
+            if (ec == PenumbraApiEc.Success || ec == PenumbraApiEc.NothingChanged) return true;
+            _log.Warning($"[Mixwell] slot temporary remove returned {ec} ({tag})");
+        }
+        catch (Exception ex) { _log.Warning($"[Mixwell] slot temporary remove failed ({tag}): {ex.Message}"); }
+        return false;
     }
 
     public bool TryRemoveTemporaryModOnPlayer(string modDir)
